@@ -4,6 +4,7 @@ const db = require('./db');
 const config = require('./config');
 const bot = require('./bot');
 const streams = require('./streams');
+const ranks = require('./ranks');
 
 const ROLES = config.roles;
 const FILL = 'FILL';
@@ -26,6 +27,16 @@ const stmtUser = db.prepare('SELECT id, username, avatar, elo FROM users WHERE i
 function pub(id) {
   return stmtUser.get(id) || { id, username: 'Neznámý', avatar: null, elo: config.elo.start };
 }
+
+// Soloq rank hlavního účtu: { tier, rank, lp }, { tier: null } = unranked, null = neznámý
+const stmtMainRank = db.prepare('SELECT rank_json FROM lol_accounts WHERE user_id = ? AND is_main = 1');
+function soloq(id) {
+  const r = ranks.parse(stmtMainRank.get(id)?.rank_json);
+  if (!r || r.error) return null;
+  return r.solo ? { tier: r.solo.tier, rank: r.solo.rank, lp: r.solo.lp } : { tier: null };
+}
+// Ranky obnovíme už při potvrzení hry, ať jsou v draftu aktuální (boti nemají skutečné účty)
+const freshRanks = (ids, waitMs) => Promise.all(ids.filter((id) => !isBot(id)).map((id) => ranks.ensureFresh(id, waitMs)));
 
 function init(_io) { io = _io; }
 
@@ -146,6 +157,7 @@ function armReady(rc) {
 // Pozve hráče do potvrzení hry (Discord DM, boti přijmou sami)
 function invite(rc, entries) {
   for (const e of entries) userState.set(e.userId, { type: 'ready', id: rc.id });
+  freshRanks(entries.map((e) => e.userId), 0).catch(() => {});
   bot.notifyReadyCheck(entries.map((e) => e.userId)).catch(() => {});
   for (const e of entries) {
     if (isBot(e.userId)) {
@@ -277,6 +289,10 @@ function startDraft(entries) {
 
   log(d, `Kapitáni (${captainRole}): ${pub(caps[0]).username} a ${pub(caps[1]).username}. Los: začíná ${pub(caps[0]).username}.`);
   armTimer(d);
+  // když ranky z Riot API dorazí až během draftu, pošleme nový stav
+  freshRanks(entries.map((e) => e.userId), 20000)
+    .then(() => { if (drafts.get(id) === d && d.phase !== 'done') emitDraft(d); })
+    .catch(() => {});
   for (const e of entries) io.to(userRoom(e.userId)).emit('draft_start', { id });
   bot.announce(`⚔️ Draft začal! Kapitáni: **${pub(caps[0]).username}** vs **${pub(caps[1]).username}** – ${config.baseUrl}/#/draft/${id}`).catch(() => {});
 }
@@ -289,14 +305,14 @@ function teamOf(d, uid) {
 }
 
 function publicDraft(d) {
-  const mapTeam = (t) => d.teams[t].map((p) => ({ ...p, user: pub(p.userId), fill: d.fill.has(p.userId) }));
+  const mapTeam = (t) => d.teams[t].map((p) => ({ ...p, user: pub(p.userId), fill: d.fill.has(p.userId), soloq: soloq(p.userId) }));
   return {
     id: d.id, phase: d.phase, actor: d.actor, round: d.round, totalRounds: ROLES.length - 1,
     captainRole: d.captainRole,
     captains: { A: pub(d.captains.A), B: pub(d.captains.B) },
     side: d.side, firstChoice: d.firstChoice, firstPicker: d.firstPicker,
     teams: { A: mapTeam('A'), B: mapTeam('B') },
-    pool: Object.fromEntries(Object.entries(d.pool).map(([r, ids]) => [r, ids.map((id) => ({ ...pub(id), fill: d.fill.has(id) }))])),
+    pool: Object.fromEntries(Object.entries(d.pool).map(([r, ids]) => [r, ids.map((id) => ({ ...pub(id), fill: d.fill.has(id), soloq: soloq(id) }))])),
     participants: Object.keys(d.roles),
     live: Object.fromEntries(Object.keys(d.roles).map((uid) => [uid, streams.liveFor(uid)]).filter(([, s]) => s)),
     deadline: d.deadline, serverNow: Date.now(), log: d.log.slice(-30), matchId: d.matchId || null,

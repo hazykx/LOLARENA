@@ -393,7 +393,7 @@
     const cap = (t, pos) => {
       const c = d.captains[t];
       return `<div class="cap ${pos}${!done && d.actor === t ? ' turn' : ''}">${avatar(c, 46)}
-        <div style="min-width:0"><span class="nm">${esc(c.username)}</span>
+        <div style="min-width:0">${plink(c)}
         <div class="tags">${d.side[t] ? sideChip(d.side[t]) : ''}${d.firstPicker === t ? '<span class="chip-s">1. pick</span>' : ''}${liveLink(d.live?.[c.id])}</div></div></div>`;
     };
 
@@ -410,12 +410,24 @@
       opts = '<div class="opts"><button class="opt blue" data-act="BLUE"><b>Blue</b></button><button class="opt red" data-act="RED"><b>Red</b></button></div>';
     }
 
+    // profil hráče v novém okně (draft zůstane otevřený)
+    const plink = (u, cls = 'nm') => `<a class="${cls}" href="${profileHref(u.id)}" target="_blank" rel="noopener" title="Profil v novém okně">${esc(u.username)}</a>`;
     const slot = (p, t, pos) => (p
-      ? `<div class="dslot ${pos}" style="${sideVar(t)}">${avatar(p.user, 30)}<span class="nm">${esc(p.user.username)}</span>${p.captain ? `<span class="crown" title="Kapitán">${IC.crown}</span>` : ''}${p.fill ? fillTag() : ''}${p.captain ? '' : liveLink(d.live?.[p.userId])}</div>`
+      ? `<div class="dslot ${pos}" style="${sideVar(t)}">${avatar(p.user, 30)}${plink(p.user)}${p.captain ? `<span class="crown" title="Kapitán">${IC.crown}</span>` : ''}${p.fill ? fillTag() : ''}${p.captain ? '' : liveLink(d.live?.[p.userId])}</div>`
       : `<div class="dslot ${pos} empty" style="${sideVar(t)}"></div>`);
-    // jméno nahoře, pod ním elo (+ FILL), vpravo tečka, když hráč streamuje
-    const cand = (u) => `<button class="cand${canPick ? ' can' : ''}" ${canPick ? `data-pick="${esc(u.id)}"` : 'disabled'}>${avatar(u, 24)}
-      <span class="cn"><span class="nm">${esc(u.username)}</span><small>${u.elo}${u.fill ? ' <b>Fill</b>' : ''}</small></span>${d.live?.[u.id] ? '<i class="rec" title="Streamuje"></i>' : ''}</button>`;
+    // Kandidát: jméno + inhouse elo, pod tím soloq rank (+ FILL); vpravo odkaz na profil v novém okně
+    const soloq = (r) => {
+      if (!r) return '';
+      if (!r.tier) return `${miniCrest(null)}<span>Unranked</span>`;
+      // zkratka jako v komunitě: D1, E4, M, GM, C
+      const short = { MASTER: 'M', GRANDMASTER: 'GM', CHALLENGER: 'C' }[r.tier] || `${r.tier[0]}${{ I: 1, II: 2, III: 3, IV: 4 }[r.rank] || ''}`;
+      return `${miniCrest(r.tier)}<span title="${esc(rankShort(r))}">${short} <span class="lp">${r.lp} LP</span></span>`;
+    };
+    const cand = (u) => `<div class="cand${canPick ? ' can' : ''}">
+      <button class="cand-pick" ${canPick ? `data-pick="${esc(u.id)}"` : 'disabled'} aria-label="Vybrat ${esc(u.username)}">${avatar(u, 24)}
+        <span class="cn"><span class="l1"><span class="nm">${esc(u.username)}</span>${u.fill ? '<b class="f">Fill</b>' : ''}<span class="elo" title="Inhouse elo">${u.elo}</span></span>
+        <span class="l2">${soloq(u.soloq)}</span></span>${d.live?.[u.id] ? '<i class="rec" title="Streamuje"></i>' : ''}</button>
+      <a class="cand-link" href="${profileHref(u.id)}" target="_blank" rel="noopener" title="Profil ${esc(u.username)} v novém okně" aria-label="Profil ${esc(u.username)} v novém okně">${IC.ext}</a></div>`;
     const rows = S.config.roles.map((r) => {
       const a = d.teams.A.find((p) => p.role === r);
       const b = d.teams.B.find((p) => p.role === r);
