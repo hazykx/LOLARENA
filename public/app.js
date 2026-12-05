@@ -755,7 +755,7 @@
         ${a ? `<a class="sc-rid" href="${esc(opggProfile(a))}" target="_blank" rel="noopener" title="Profil na OP.GG">${esc(a.game_name)}<span class="faint">#${esc(a.tag_line)}</span>${IC.ext}</a>` : ''}
         ${rankHtml}
       </div>
-      <div class="sc-sec"><span class="sc-label">Role</span><div class="sc-role">${roleIcon(p.role)}${ROLE_LABEL[p.role]}</div></div>
+      <div class="sc-sec sc-role">${roleIcon(p.role)}</div>
       <div class="sc-sec"><span class="sc-label">Soloq championi</span>${soloq}</div>
       <div class="sc-sec"><span class="sc-label">Inhouse – ${ROLE_LABEL[p.role]}${inh.games ? ` <span class="faint">${inh.games} ${plural(inh.games, 'hra', 'hry', 'her')}, ${Math.round((inh.wins / inh.games) * 100)} %</span>` : ''}</span>${inhouse}</div>
     </div>`;
