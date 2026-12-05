@@ -24,6 +24,7 @@
     check: svg('<path d="M5.5 12.5l4 4 9-9"/>'),
     voice: svg('<path d="M4.5 14v-2a7.5 7.5 0 0 1 15 0v2"/><rect x="3.5" y="13" width="4" height="6.5" rx="1.5"/><rect x="16.5" y="13" width="4" height="6.5" rx="1.5"/>'),
     upload: svg('<path d="M12 16V5M7 10l5-5 5 5M5 19h14"/>'),
+    ext: svg('<path d="M14 5h5v5M19 5l-8 8M17 14v4a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 5 18V8.5A1.5 1.5 0 0 1 6.5 7H10"/>'),
   };
 
   // Championi: alias z replaye (např. MonkeyKing) → { id, name } z CommunityDragonu
@@ -85,6 +86,10 @@
     return `<div class="rank" title="${queue}, ${esc(who)}"><img class="emblem" src="/cdn/rank/${r.tier.toLowerCase()}.png" width="80" height="60" alt="${TIER_NAME(r.tier)}">
       <div class="rank-txt"><b>${rankTitle(r)}</b><span>${rankRecord(r)}${rk.solo ? '' : ' <span class="faint">Flex</span>'}</span></div></div>`;
   }
+
+  // OP.GG: profil hráče a multisearch (předvyplnění až 5 Riot ID)
+  const opggProfile = (a) => `https://op.gg/lol/summoners/${String(a.region || 'EUNE').toLowerCase()}/${encodeURIComponent(a.game_name)}-${encodeURIComponent(a.tag_line)}`;
+  const opggMulti = (riotIds) => `https://op.gg/lol/multisearch/eune?summoners=${encodeURIComponent(riotIds.filter(Boolean).join(','))}`;
 
   const plural = (n, one, few, many) => (n === 1 ? one : n >= 2 && n <= 4 ? few : many);
   const fmtPct = (n) => (n == null || !Number.isFinite(n) ? '–' : `${Math.round(n * 100)} %`);
@@ -488,7 +493,7 @@
         }).join('');
         return `<table class="sb ${side.toLowerCase()}">
           <colgroup><col><col class="c-kda"><col class="c-dmg"><col class="c-n"><col class="c-n"><col class="c-n">${done ? '<col class="c-elo">' : ''}</colgroup>
-          <thead><tr><th class="pl"><div class="th-team"><span class="side">${sideName(side)}</span>${res}${v.myTeam === side ? '<span class="chip-s">Tvůj tým</span>' : ''}
+          <thead><tr><th class="pl"><div class="th-team"><span class="side">${sideName(side)}</span>${res}${v.myTeam === side ? '<span class="chip-s">Tvůj tým</span>' : ''}${opggLink(side)}
             <span class="faint tot" title="Kills / deaths / assists týmu">${tk} / ${sum('deaths')} / ${sum('assists')}</span></div></th>
             <th class="num">K / D / A</th><th class="num">Damage</th><th class="num">CS/min</th><th class="num">Vision/min</th><th class="num">KP</th>${done ? '<th class="num">Elo</th>' : ''}</tr></thead>
           <tbody>${rowsHtml}</tbody></table>`;
@@ -496,10 +501,13 @@
       return `<div class="card sb-card">${team('BLUE')}${team('RED')}</div>`;
     };
 
+    const teamOpgg = (side) => opggMulti(S.config.roles.map((r) => players.find((p) => p.team === side && p.role === r)?.riot_id));
+    const opggLink = (side) => `<a class="opgg" href="${esc(teamOpgg(side))}" target="_blank" rel="noopener" title="Multisearch týmu ${sideName(side)} na OP.GG">OP.GG${IC.ext}</a>`;
+
     const th = (side, pos) => {
       let res = '';
       if (done) res = m.winner === side ? '<span class="chip-s ok">Výhra</span>' : '<span class="chip-s off">Prohra</span>';
-      return `<div class="th ${side.toLowerCase()} ${pos}"><b>${sideName(side)}</b>${res}${v.myTeam === side ? '<span class="chip-s">Tvůj tým</span>' : ''}</div>`;
+      return `<div class="th ${side.toLowerCase()} ${pos}"><b>${sideName(side)}</b>${res}${v.myTeam === side ? '<span class="chip-s">Tvůj tým</span>' : ''}${opggLink(side)}</div>`;
     };
 
     let lobby = '';
@@ -515,7 +523,11 @@
         <div class="field"><div style="min-width:0"><small>Heslo</small><strong>${esc(m.lobby.password)}</strong></div>
           <button class="btn bare icon" data-copy="${esc(m.lobby.password)}" title="Kopírovat" aria-label="Kopírovat heslo">${IC.copy}</button></div>
         ${voice}</div>
-        <p class="hint">Lobby zakládá kapitán Blue týmu.</p>`;
+        <div class="scout">${v.myTeam
+          ? `<a class="btn" href="${esc(teamOpgg(v.myTeam === 'BLUE' ? 'RED' : 'BLUE'))}" target="_blank" rel="noopener">${IC.ext}Scout soupeře na OP.GG</a>
+             <a class="btn ghost" href="${esc(teamOpgg(v.myTeam))}" target="_blank" rel="noopener">Můj tým</a>`
+          : ['BLUE', 'RED'].map((s) => `<a class="btn ghost" href="${esc(teamOpgg(s))}" target="_blank" rel="noopener">${IC.ext}OP.GG ${sideName(s)}</a>`).join('')}
+          <span class="hint">Lobby zakládá kapitán Blue týmu.</span></div>`;
     }
 
     let status = '';
@@ -598,7 +610,7 @@
 
     const accounts = d.accounts.map((a) => `<div class="acc${a.is_main ? ' main' : ''}">
         <span class="reg">${esc(a.region)}</span>
-        <div class="acc-main"><div class="rid">${esc(a.game_name)}<span class="faint">#${esc(a.tag_line)}</span>${a.is_main ? ' <span class="chip-s">Hlavní</span>' : ''}</div>
+        <div class="acc-main"><div class="rid"><a class="opgg-acc" href="${esc(opggProfile(a))}" target="_blank" rel="noopener" title="Profil na OP.GG">${esc(a.game_name)}<span class="faint">#${esc(a.tag_line)}</span>${IC.ext}</a>${a.is_main ? ' <span class="chip-s">Hlavní</span>' : ''}</div>
           ${a.rank && !a.rank.error ? `<div class="acc-rank">${miniCrest((a.rank.solo || a.rank.flex)?.tier)}${(a.rank.solo || a.rank.flex) ? rankShort(a.rank.solo || a.rank.flex) : 'Unranked'}${!a.rank.solo && a.rank.flex ? ' <span class="faint">Flex</span>' : ''}</div>` : ''}
           ${a.rank?.error === 'notFound' ? '<div class="acc-rank bad">Riot ID nenalezeno</div>' : ''}</div>
         ${d.isMe ? `<span class="acts">${!a.is_main && a.region === 'EUNE' ? `<button class="btn bare icon sm" data-main="${a.id}" title="Nastavit jako hlavní" aria-label="Nastavit jako hlavní">${IC.star}</button>` : ''}

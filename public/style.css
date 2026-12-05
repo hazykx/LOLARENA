@@ -391,6 +391,20 @@ a.mp:hover { background: var(--hover); }
 .sort { border: 0; background: none; padding: 0; color: inherit; font: inherit; cursor: pointer; }
 .sort:hover, .sort.on { color: var(--accent); }
 
+/* ── OP.GG odkazy ── */
+.opgg { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border-radius: 999px; font-size: 12px; font-weight: 600;
+  color: var(--muted); box-shadow: inset 0 0 0 1px var(--line); transition: color .15s, box-shadow .15s; white-space: nowrap; }
+.opgg:hover { color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.opgg .ic { width: 12px; height: 12px; }
+.th .opgg { margin-left: 4px; }
+.th.right .opgg { margin-left: 0; margin-right: 4px; }
+.scout { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.scout .hint { margin: 0 0 0 auto; }
+.scout .btn .ic { width: 16px; height: 16px; }
+.opgg-acc { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; }
+.opgg-acc .ic { width: 12px; height: 12px; color: var(--faint); flex-shrink: 0; }
+.opgg-acc:hover, .opgg-acc:hover .faint, .opgg-acc:hover .ic { color: var(--accent); }
+
 /* ── admin ── */
 .admin-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
 .btn-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 18px; }

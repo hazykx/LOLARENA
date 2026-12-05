@@ -1,6 +1,15 @@
 // Discord bot – voice roomky pro týmy, pozvánky, DM notifikace.
 // Když není nastaven DISCORD_BOT_TOKEN, všechny funkce jsou no-op a web funguje dál.
 const config = require('./config');
+const db = require('./db');
+
+// Multisearch na OP.GG pro hlavní (EUNE) účty hráčů
+function opggMulti(userIds) {
+  const ids = userIds
+    .map((uid) => db.prepare('SELECT game_name, tag_line FROM lol_accounts WHERE user_id = ? AND is_main = 1').get(uid))
+    .filter(Boolean).map((a) => `${a.game_name}#${a.tag_line}`);
+  return `https://op.gg/lol/multisearch/${config.mainRegion.toLowerCase()}?summoners=${encodeURIComponent(ids.join(','))}`;
+}
 
 let client = null;
 let ready = false;
@@ -80,6 +89,7 @@ async function createMatchVoice(match, teams) {
         `🎮 **Zápas #${match.id} je připraven** – hraješ za **${side}**`,
         `Lobby: \`${match.lobby_name}\`  ·  Heslo: \`${match.lobby_password}\``,
         `Voice: ${result[side].invite}`,
+        `Soupeři na OP.GG: <${opggMulti(teams[side === 'BLUE' ? 'RED' : 'BLUE'])}>`,
         `Detail: ${config.baseUrl}/#/match/${match.id}`,
       ].join('\n'));
     }
