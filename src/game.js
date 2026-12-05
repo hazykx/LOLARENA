@@ -7,11 +7,9 @@ const streams = require('./streams');
 const ranks = require('./ranks');
 
 const ROLES = config.roles;
-const FILL = 'FILL';
-const QUEUE_ROLES = [...ROLES, FILL];   // FILL = doplní roli, která chybí
 let io = null;
 
-const queue = [];                 // { userId, role (TOP…SUPPORT | FILL), joinedAt }
+const queue = [];                 // { userId, role, joinedAt }
 const readyChecks = new Map();    // id -> ready check
 const drafts = new Map();         // id -> draft
 const userState = new Map();      // userId -> { type: 'ready' | 'draft', id }
@@ -64,19 +62,13 @@ function getUserStatus(userId) {
 // ───────────────────────── Fronta ─────────────────────────
 const byJoin = (a, b) => a.joinedAt - b.joinedAt;
 
-// Kdo se dřív připojí, ten hraje: z každé role první 2 hráči podle času připojení,
-// chybějící místa doplní hráči s FILL (také podle času připojení, role v pořadí TOP → SUPPORT).
-// Vrací Map(entry → přidělená role) – i když ještě není 10 hráčů (pro náhled ve frontě).
+// Kdo se dřív připojí, ten hraje: z každé role první 2 hráči podle času připojení, ostatní čekají.
+// Vrací Map(entry → role) – i když ještě není 10 hráčů (pro náhled ve frontě).
 function plan(list) {
-  const sorted = [...list].sort(byJoin);
   const count = Object.fromEntries(ROLES.map((r) => [r, 0]));
   const slot = new Map();
-  for (const e of sorted) {
-    if (e.role !== FILL && count[e.role] < 2) { slot.set(e, e.role); count[e.role]++; }
-  }
-  const fills = sorted.filter((e) => e.role === FILL);
-  for (const r of ROLES) {
-    while (count[r] < 2 && fills.length) { slot.set(fills.shift(), r); count[r]++; }
+  for (const e of [...list].sort(byJoin)) {
+    if (count[e.role] < 2) { slot.set(e, e.role); count[e.role]++; }
   }
   return slot;
 }
@@ -95,7 +87,7 @@ function queueSnapshot() {
 function broadcastQueue() { io?.emit('queue_state', queueSnapshot()); }
 
 function joinQueue(userId, role) {
-  if (!QUEUE_ROLES.includes(role)) throw new Error('Neplatná role.');
+  if (!ROLES.includes(role)) throw new Error('Neplatná role.');
   if (!hasMainAccount(userId)) throw new Error('Nejdřív si v profilu přidej hlavní EUNE účet.');
   if (!db.prepare('SELECT main_role FROM users WHERE id = ?').get(userId)?.main_role) {
     throw new Error('Nejdřív si v profilu vyplň hlavní roli.');
@@ -130,17 +122,16 @@ function tryMatch() {
     const entries = [];
     for (const [e, role] of slot) {
       queue.splice(queue.indexOf(e), 1);
-      entries.push({ userId: e.userId, role, queueRole: e.role, joinedAt: e.joinedAt });
+      entries.push({ userId: e.userId, role, joinedAt: e.joinedAt });
     }
     startReadyCheck(entries);
   }
   broadcastQueue();
 }
 
-// Další v pořadí na danou roli: nejdřív hráč přímo na tu roli, jinak nejdřív připojený FILL.
+// Další v pořadí na danou roli (nejdřív připojený)
 function nextInLine(role, skip) {
-  const sorted = queue.filter((e) => !skip.has(e)).sort(byJoin);
-  return sorted.find((e) => e.role === role) || sorted.find((e) => e.role === FILL) || null;
+  return queue.filter((e) => !skip.has(e) && e.role === role).sort(byJoin)[0] || null;
 }
 
 // ───────────────────────── ACCEPT ─────────────────────────
@@ -179,7 +170,7 @@ function readyPayload(rc, userId) {
   return {
     id: rc.id, deadline: rc.deadline, serverNow: Date.now(),
     total: rc.entries.length, accepted: rc.accepted.size,
-    you: rc.accepted.has(userId), role: e?.role, fill: e?.queueRole === FILL, note: rc.note,
+    you: rc.accepted.has(userId), role: e?.role, note: rc.note,
   };
 }
 function emitReady(rc) {
@@ -204,7 +195,7 @@ function respondReady(userId, id, accept) {
 }
 
 // Kdo odmítl nebo nestihl přijmout, vypadává z fronty. Jeho místo dostane další v pořadí
-// (stejná role, jinak FILL) a ostatním zůstává jejich přijetí. Když náhrada není, zbylí se vrací
+// na stejnou roli a ostatním zůstává jejich přijetí. Když náhrada není, zbylí se vrací
 // do fronty na svá původní místa.
 function replaceOrCancel(rc, failedIds) {
   if (!readyChecks.has(rc.id) || !failedIds.length) return;
@@ -222,7 +213,7 @@ function replaceOrCancel(rc, failedIds) {
     const q = nextInLine(f.role, taken);
     if (!q) break;
     taken.add(q);
-    subs.push({ userId: q.userId, role: f.role, queueRole: q.role, joinedAt: q.joinedAt });
+    subs.push({ userId: q.userId, role: f.role, joinedAt: q.joinedAt });
   }
 
   if (subs.length === failed.length) {
@@ -241,7 +232,7 @@ function replaceOrCancel(rc, failedIds) {
   readyChecks.delete(rc.id);
   for (const e of rc.entries) {
     userState.delete(e.userId);
-    if (!queue.some((q) => q.userId === e.userId)) queue.push({ userId: e.userId, role: e.queueRole, joinedAt: e.joinedAt });
+    if (!queue.some((q) => q.userId === e.userId)) queue.push({ userId: e.userId, role: e.role, joinedAt: e.joinedAt });
     io.to(userRoom(e.userId)).emit('ready_end', {
       success: false, message: 'Někdo hru nepřijal a ve frontě není náhrada. Vracíš se na své původní místo.',
     });
@@ -267,7 +258,6 @@ function startDraft(entries) {
     id, createdAt: Date.now(), captainRole,
     captains: { A: caps[0], B: caps[1] },
     roles: Object.fromEntries(entries.map((e) => [e.userId, e.role])),
-    fill: new Set(entries.filter((e) => e.queueRole === FILL).map((e) => e.userId)),
     pool,
     teams: {
       A: [{ userId: caps[0], role: captainRole, round: 0, captain: true }],
@@ -305,14 +295,14 @@ function teamOf(d, uid) {
 }
 
 function publicDraft(d) {
-  const mapTeam = (t) => d.teams[t].map((p) => ({ ...p, user: pub(p.userId), fill: d.fill.has(p.userId), soloq: soloq(p.userId) }));
+  const mapTeam = (t) => d.teams[t].map((p) => ({ ...p, user: pub(p.userId), soloq: soloq(p.userId) }));
   return {
     id: d.id, phase: d.phase, actor: d.actor, round: d.round, totalRounds: ROLES.length - 1,
     captainRole: d.captainRole,
     captains: { A: { ...pub(d.captains.A), soloq: soloq(d.captains.A) }, B: { ...pub(d.captains.B), soloq: soloq(d.captains.B) } },
     side: d.side, firstChoice: d.firstChoice, firstPicker: d.firstPicker,
     teams: { A: mapTeam('A'), B: mapTeam('B') },
-    pool: Object.fromEntries(Object.entries(d.pool).map(([r, ids]) => [r, ids.map((id) => ({ ...pub(id), fill: d.fill.has(id), soloq: soloq(id) }))])),
+    pool: Object.fromEntries(Object.entries(d.pool).map(([r, ids]) => [r, ids.map((id) => ({ ...pub(id), soloq: soloq(id) }))])),
     participants: Object.keys(d.roles),
     live: Object.fromEntries(Object.keys(d.roles).map((uid) => [uid, streams.liveFor(uid)]).filter(([, s]) => s)),
     deadline: d.deadline, serverNow: Date.now(), log: d.log.slice(-30), matchId: d.matchId || null,
@@ -448,12 +438,10 @@ function finishDraft(d) {
     const matchId = Number(info.lastInsertRowid);
     db.prepare('UPDATE matches SET lobby_name = ?, lobby_password = ? WHERE id = ?')
       .run(`INHOUSE ${matchId}`, randomPassword(), matchId);
-    const ins = db.prepare(`INSERT INTO match_players (match_id, user_id, team, role, is_captain, pick_round, picked, is_fill)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+    const ins = db.prepare(`INSERT INTO match_players (match_id, user_id, team, role, is_captain, pick_round, picked)
+      VALUES (?, ?, ?, ?, ?, ?, ?)`);
     for (const t of ['A', 'B']) {
-      for (const p of d.teams[t]) {
-        ins.run(matchId, p.userId, d.side[t], p.role, p.captain ? 1 : 0, p.round, p.picked ? 1 : 0, d.fill.has(p.userId) ? 1 : 0);
-      }
+      for (const p of d.teams[t]) ins.run(matchId, p.userId, d.side[t], p.role, p.captain ? 1 : 0, p.round, p.picked ? 1 : 0);
     }
     return matchId;
   });
@@ -532,5 +520,5 @@ module.exports = {
   init, joinQueue, leaveQueue, queueSnapshot, broadcastQueue, getUserStatus,
   respondReady, draftJoin, draftAction, draftChat, emitMatchUpdate, onConnect, onDisconnect,
   userRoom, isInQueue: (uid) => queue.some((e) => e.userId === uid),
-  isBot, removeFromQueue, anyInGame, QUEUE_ROLES, FILL, draftUserIds, refreshDrafts,
+  isBot, removeFromQueue, anyInGame, draftUserIds, refreshDrafts,
 };

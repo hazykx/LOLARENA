@@ -107,7 +107,7 @@ addColumn('users', 'discord_name', 'TEXT');                 // jméno z Discordu
 addColumn('users', 'name_custom', 'INTEGER NOT NULL DEFAULT 0'); // 1 = hráč si nastavil vlastní přezdívku
 addColumn('users', 'main_role', 'TEXT');                    // informativní, povinná pro frontu
 addColumn('users', 'secondary_role', 'TEXT');
-addColumn('match_players', 'is_fill', 'INTEGER NOT NULL DEFAULT 0'); // hráč šel do hry přes FILL
+addColumn('match_players', 'is_fill', 'INTEGER NOT NULL DEFAULT 0'); // dříve FILL ve frontě (už se nepoužívá)
 db.exec('UPDATE users SET discord_name = username WHERE discord_name IS NULL');
 
 db.getSetting = (key) => db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value ?? null;

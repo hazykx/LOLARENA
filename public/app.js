@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const ROLE_LABEL = { TOP: 'Top', JUNGLE: 'Jungle', MID: 'Mid', ADC: 'ADC', SUPPORT: 'Support', FILL: 'Fill' };
+  const ROLE_LABEL = { TOP: 'Top', JUNGLE: 'Jungle', MID: 'Mid', ADC: 'ADC', SUPPORT: 'Support' };
   const STATUS = {
     in_progress: ['Probíhá', 'run'], awaiting_confirm: ['Čeká na potvrzení', 'warn'],
     disputed: ['Rozporováno', 'bad'], finished: ['Dohráno', 'ok'], cancelled: ['Zrušeno', 'off'],
@@ -12,9 +12,7 @@
   // Ikony rolí z CommunityDragonu (přes /cdn s cache), barví se přes CSS masku
   const POSITION = { TOP: 'top', JUNGLE: 'jungle', MID: 'middle', ADC: 'bottom', SUPPORT: 'utility' };
   const RIOT_POSITION = { TOP: 'TOP', JUNGLE: 'JUNGLE', MIDDLE: 'MID', BOTTOM: 'ADC', UTILITY: 'SUPPORT' };
-  const roleSrc = (r) => (r === 'FILL' ? '/cdn/position/fill.png' : `/cdn/position/${POSITION[r] || 'top'}.svg`);
-  const roleIcon = (r, cls = '') => `<span class="ri ${cls}" role="img" title="${ROLE_LABEL[r] || r}" aria-label="${ROLE_LABEL[r] || r}" style="--icon:url(${roleSrc(r)})"></span>`;
-  const fillTag = () => '<span class="fill-tag" title="Přes FILL">Fill</span>';
+  const roleIcon = (r, cls = '') => `<span class="ri ${cls}" role="img" title="${ROLE_LABEL[r] || r}" aria-label="${ROLE_LABEL[r] || r}" style="--icon:url(/cdn/position/${POSITION[r] || 'top'}.svg)"></span>`;
   const IC = {
     crown: svg('<path d="M4.5 17.5h15M5.5 14.5 4.5 7.5l5 3.5L12 5.5l2.5 5.5 5-3.5-1 7z"/>'),
     copy: svg('<rect x="8.5" y="8.5" width="11" height="11" rx="2.5"/><path d="M15.5 8.5V6.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/>'),
@@ -257,12 +255,9 @@
     if (!rolesEl || !S.queue || !S.config) return;
     const q = S.queue;
     const roles = S.config.roles;
-    // slot = role, na kterou by hráč teď šel (FILL doplňuje chybějící role); bez slotu čeká
-    const order = (e) => (e.role === 'FILL' ? 1 : 0);
-    const by = Object.fromEntries(roles.map((r) => [r, q.entries.filter((e) => e.slot === r).sort((a, b) => order(a) - order(b))]));
+    // slot = hráč je mezi prvními 2 na roli; bez slotu čeká
+    const by = Object.fromEntries(roles.map((r) => [r, q.entries.filter((e) => e.slot === r)]));
     const waitBy = Object.fromEntries(roles.map((r) => [r, q.entries.filter((e) => e.role === r && !e.slot)]));
-    const fills = q.entries.filter((e) => e.role === 'FILL');
-    const fillWait = fills.filter((e) => !e.slot);
     const mine = myQueueEntry();
     const interactive = !!S.me;
     const hasMain = S.accounts.some((a) => a.is_main);
@@ -289,24 +284,19 @@
 
     rolesEl.innerHTML = roles.map((r) => {
       const list = by[r];
-      const isMine = mine?.role === r || (mine?.role === 'FILL' && mine.slot === r);
+      const isMine = mine?.role === r;
       const slots = [0, 1].map((i) => {
         const e = list[i];
         if (!e) return `<div class="slot empty" aria-label="Volné místo">${IC.plus}</div>`;
         seenNow.add(e.user.id);
         const pop = S.seen && !S.seen.has(e.user.id) ? ' pop' : '';
         const me = S.me && e.user.id === S.me.id ? ' me' : '';
-        return `<a class="slot${pop}${me}" href="${profileHref(e.user.id)}">${avatar(e.user, 28)}<span class="nm">${esc(e.user.username)}</span>${e.role === 'FILL' ? fillTag() : ''}<span class="elo">${e.user.elo}</span></a>`;
+        return `<a class="slot${pop}${me}" href="${profileHref(e.user.id)}">${avatar(e.user, 28)}<span class="nm">${esc(e.user.username)}</span><span class="elo">${e.user.elo}</span></a>`;
       }).join('');
       return `<div class="role${isMine ? ' mine' : ''}${list.length >= 2 ? ' full' : ''}">
         <div class="role-top">${roleIcon(r)}<b>${ROLE_LABEL[r]}</b><span class="cnt">${list.length}/2</span></div>
         ${slots}${waitList(waitBy[r], 'Čekají na místo')}${joinBtn(r)}</div>`;
-    }).join('') + `
-      <div class="fill-bar${mine?.role === 'FILL' ? ' mine' : ''}">
-        <div class="role-top">${roleIcon('FILL')}<b>Fill</b><span class="muted small">Doplní roli, která chybí</span></div>
-        <span class="cnt">${fills.length ? `${fills.length} ve frontě` : ''}</span>
-        ${waitList(fillWait, 'Čekají, až bude chybět role')}${joinBtn('FILL')}</div>`;
-    for (const e of fillWait) seenNow.add(e.user.id);
+    }).join('');
     S.seen = seenNow;
 
     rolesEl.querySelectorAll('[data-join]').forEach((b) => { b.onclick = () => emit('queue_join', { role: b.dataset.join }).then(refreshMe); });
@@ -336,7 +326,6 @@
     root.innerHTML = `<div class="overlay"><div class="ready" role="dialog" aria-modal="true" aria-label="Hra nalezena">
       ${roleIcon(rc.role, 'lg')}
       <h2>Hra nalezena</h2>
-      ${rc.fill ? `<p class="muted rc-sub">Hraješ ${ROLE_LABEL[rc.role]} přes FILL</p>` : ''}
       ${ring(rc.deadline, total, 168, 8, 46)}
       <div class="pips" aria-label="Přijalo ${rc.accepted} z ${rc.total}">${Array.from({ length: rc.total }, (_, i) => `<span class="pip ${i < rc.accepted ? 'on' : ''}"></span>`).join('')}</div>
       ${rc.note ? `<p class="rc-note">${esc(rc.note)}</p>` : ''}
@@ -421,13 +410,13 @@
     const plink = (u, cls = 'nm') => `<a class="${cls}" href="${profileHref(u.id)}" target="_blank" rel="noopener" title="Profil v novém okně">${esc(u.username)}</a>`;
     const slot = (p, t, pos) => (p
       ? `<div class="dslot ${pos}" style="${sideVar(t)}">${avatar(p.user, 36)}
-        <div class="dn"><div class="l1">${plink(p.user)}${p.captain ? `<span class="crown" title="Kapitán">${IC.crown}</span>` : ''}${p.fill ? fillTag() : ''}</div><div class="l2">${rankTag(p.soloq)}</div></div>
+        <div class="dn"><div class="l1">${plink(p.user)}${p.captain ? `<span class="crown" title="Kapitán">${IC.crown}</span>` : ''}</div><div class="l2">${rankTag(p.soloq)}</div></div>
         ${p.captain ? '' : liveLink(d.live?.[p.userId])}</div>`
       : `<div class="dslot ${pos} empty" style="${sideVar(t)}"></div>`);
-    // Kandidát: jméno + inhouse elo, pod tím soloq rank (+ FILL); vpravo odkaz na profil v novém okně
+    // Kandidát: jméno + inhouse elo, pod tím soloq rank; vpravo odkaz na profil v novém okně
     const cand = (u) => `<div class="cand${canPick ? ' can' : ''}">
       <button class="cand-pick" ${canPick ? `data-pick="${esc(u.id)}"` : 'disabled'} aria-label="Vybrat ${esc(u.username)}">${avatar(u, 36)}
-        <span class="cn"><span class="l1"><span class="nm">${esc(u.username)}</span>${u.fill ? '<b class="f">Fill</b>' : ''}<span class="elo" title="Inhouse elo">${u.elo}</span></span>
+        <span class="cn"><span class="l1"><span class="nm">${esc(u.username)}</span><span class="elo" title="Inhouse elo">${u.elo}</span></span>
         <span class="l2">${rankTag(u.soloq)}</span></span>${d.live?.[u.id] ? '<i class="rec" title="Streamuje"></i>' : ''}</button>
       <a class="cand-link" href="${profileHref(u.id)}" target="_blank" rel="noopener" title="Profil ${esc(u.username)} v novém okně" aria-label="Profil ${esc(u.username)} v novém okně">${IC.ext}</a></div>`;
     const rows = S.config.roles.map((r) => {
@@ -502,7 +491,7 @@
       const meta = hasStats ? `${esc(champName(s.champion))} <span class="faint">${s.kills}/${s.deaths}/${s.assists}</span>` : esc(p.riot_id || '');
       const end = done && p.elo_after != null ? `<span class="end">${delta(p.elo_after - p.elo_before)}</span>` : `<span class="end plain">${p.current_elo}</span>`;
       return `<a class="mp ${pos}" href="${profileHref(p.user_id)}">${hasStats && s.champion ? champIcon(s.champion, 40) : avatar(u, 38)}
-        <div class="who"><div class="nm">${esc(p.username)}${p.is_captain ? `<span class="crown" title="Kapitán">${IC.crown}</span>` : ''}${p.is_fill ? fillTag() : ''}${p.stream ? `<i class="rec" title="Streamuje na ${esc(p.stream.name)}"></i>` : ''}</div><div class="meta">${meta}</div></div>${end}</a>`;
+        <div class="who"><div class="nm">${esc(p.username)}${p.is_captain ? `<span class="crown" title="Kapitán">${IC.crown}</span>` : ''}${p.stream ? `<i class="rec" title="Streamuje na ${esc(p.stream.name)}"></i>` : ''}</div><div class="meta">${meta}</div></div>${end}</a>`;
     };
     const rows = S.config.roles.map((r) => `<div class="mrow">${mp(players.find((p) => p.team === 'BLUE' && p.role === r), 'left')}
       <div class="mid">${roleIcon(r)}</div>${mp(players.find((p) => p.team === 'RED' && p.role === r), 'right')}</div>`).join('');

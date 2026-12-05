@@ -29,7 +29,7 @@ function fillQueue(adminId) {
   let n = 1;
   let added = 0;
   for (const role of config.roles) {
-    let have = entries.filter((e) => e.slot === role).length;   // včetně FILL hráčů přidělených na roli
+    let have = entries.filter((e) => e.role === role).length;
     while (have < 2) {
       while (!isFree(`bot-${n}`)) n++;
       game.joinQueue(ensureBot(n, role), role);

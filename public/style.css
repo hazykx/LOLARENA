@@ -244,7 +244,6 @@ img { pointer-events: none; }
 .cand .l1 { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
 .cand .l1 .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 600; }
 .cand .l1 .elo { margin-left: auto; font: 500 11px var(--display); color: var(--faint); }
-.cand .l1 .f { flex-shrink: 0; font: 600 9px var(--display); color: var(--accent); }
 .cand .l2 { display: flex; min-width: 0; overflow: hidden; }
 .cand .l2:empty { display: none; }
 .cand .rec { margin-right: 2px; }
@@ -522,20 +521,6 @@ button.opgg { border: 0; background: none; cursor: pointer; font-family: inherit
 .toast { max-width: 340px; padding: 12px 16px; border-radius: 14px; background: var(--nav); border: 1px solid var(--line); box-shadow: 0 12px 36px rgba(0, 0, 0, .45); animation: tin .2s ease-out; }
 .toast.error { border-color: rgba(238, 107, 115, .6); }
 .toast.success { border-color: rgba(95, 212, 154, .5); }
-/* ─────────── FILL ─────────── */
-.fill-tag { display: inline-flex; align-items: center; height: 17px; padding: 0 6px; border-radius: 6px; background: var(--hover); color: var(--accent); font: 600 9px var(--display); letter-spacing: .02em; flex-shrink: 0; }
-.slot .fill-tag, .dslot .fill-tag { margin-left: -4px; }
-.mp .who .fill-tag { margin-left: 6px; vertical-align: 1px; }
-.fill-bar { grid-column: 1 / -1; display: flex; align-items: center; gap: 16px; min-height: 68px; padding: 12px 12px 12px 16px; border-radius: 18px; background: var(--nav); border: 1px dashed var(--line); transition: border-color .2s, background .2s; }
-.fill-bar.mine { background: var(--hover); border: 1px solid var(--accent); }
-.fill-bar .role-top { margin: 0; }
-.fill-bar .role-top .small { margin-left: 4px; }
-.fill-bar .cnt { font: 600 12px var(--display); color: var(--faint); white-space: nowrap; }
-.fill-bar .wait { margin-left: auto; }
-.fill-bar .wait:empty { display: none; }
-.fill-bar .btn { width: 180px; flex-shrink: 0; margin-left: auto; }
-.fill-bar .wait:not(:empty) + .btn { margin-left: 0; }
-.rc-sub { margin: -8px 0 16px; font-size: 13px; }
 .rc-note { margin: -8px 0 18px; font-size: 13px; color: var(--warn); }
 
 /* ─────────── streamy ─────────── */
@@ -583,11 +568,6 @@ button.opgg { border: 0; background: none; cursor: pointer; font-family: inherit
   .roles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .cols { grid-template-columns: 1fr; }
   .drow { grid-template-columns: minmax(0, 1fr) 480px minmax(0, 1fr); }
-  .fill-bar { grid-column: auto; flex-direction: column; align-items: stretch; gap: 10px; padding: 16px; }
-  .fill-bar .role-top { flex-wrap: wrap; row-gap: 2px; }
-  .fill-bar .role-top .small { flex-basis: 100%; margin-left: 40px; }
-  .fill-bar .wait { margin-left: 0; }
-  .fill-bar .btn { width: 100%; margin-top: auto; }
 }
 /* užší okna: kandidáti na celou šířku, týmy pod nimi */
 @media (max-width: 960px) {

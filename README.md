@@ -4,10 +4,9 @@ Node.js aplikace (Express + Socket.IO + SQLite + discord.js). Web i bot běží 
 
 ## Co umí
 - **Přihlášení přes Discord** (OAuth2, scope `identify`)
-- **Fronta** – hráč si vybere roli nebo **FILL**, ve frontě může být neomezeně lidí. Hraje vždy prvních 2 hráčů z každé role (podle času připojení),
-  chybějící místa doplní hráči s FILL (také podle času připojení), ostatní čekají.
+- **Fronta** – hráč si vybere roli, ve frontě může být neomezeně lidí. Hraje vždy prvních 2 hráčů z každé role (podle času připojení), ostatní čekají.
 - **ACCEPT** – po nalezení 10 hráčů má každý 60 s na přijetí. Kdo odmítne / nestihne, vypadne z fronty a jeho místo hned dostane další v pořadí
-  (stejná role, jinak FILL) s novými 60 s; ostatním přijetí zůstává. Když náhrada není, všichni se vrací na své původní místo.
+  na stejné roli s novými 60 s; ostatním přijetí zůstává. Když náhrada není, všichni se vrací na své původní místo.
 - **Draft** – náhodně se vybere role kapitánů (oba kapitáni jsou z ní), los určí, kdo začíná.
   - Kapitán 1 volí **A) první výběr hráče** (→ kapitán 2 volí stranu) nebo **B) stranu** (→ kapitán 2 vybírá prvního hráče).
   - 4 kola na přeskáčku: kapitán vybere hráče z role, druhý hráč téže role automaticky připadne soupeři.
