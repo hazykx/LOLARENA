@@ -165,13 +165,13 @@ for (const p of Object.keys(streams.PLATFORMS)) {
     try {
       res.redirect(streams.authorizeUrl(p, req.session));
     } catch (e) {
-      res.redirect(`/?link_error=${encodeURIComponent(e.message)}#/profile/${encodeURIComponent(req.session.userId)}`);
+      res.redirect(`/?link_error=${encodeURIComponent(e.message)}#/profile/${encodeURIComponent(req.session.userId)}/edit`);
     }
   });
   app.get(`/auth/${p}/callback`, async (req, res) => {
     const uid = req.session.userId;
     if (!uid) return res.redirect('/');
-    const back = `#/profile/${encodeURIComponent(uid)}`;
+    const back = `#/profile/${encodeURIComponent(uid)}/edit`;   // zpátky do okna Upravit profil
     try {
       await streams.finishLink(p, req.session, req.query, uid);
       res.redirect(`/?linked=${p}${back}`);

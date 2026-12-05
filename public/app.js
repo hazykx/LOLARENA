@@ -666,17 +666,6 @@
 
     const streamChips = (d.streams || []).map((x) => `<a class="pstream ${x.platform}${x.live ? ' on' : ''}" href="${esc(x.url)}" target="_blank" rel="noopener"
         title="${esc(x.live ? `${x.name} – živě: ${x.live.title}` : `${x.name}: ${x.displayName}`)}">${x.live ? '<i class="rec"></i>' : IC.cast}<span>${esc(x.displayName)}</span><small>${x.live ? 'Živě' : x.name}</small></a>`).join('');
-    const enabledStreams = Object.entries(S.config.streams || {}).filter(([, on]) => on).map(([p]) => p);
-    const PF = { twitch: 'Twitch', kick: 'Kick' };
-    const streamCard = d.isMe && enabledStreams.length ? `<div class="card"><div class="card-head"><h2>Streamy</h2></div>
-      ${enabledStreams.map((p) => {
-        const x = (d.streams || []).find((y) => y.platform === p);
-        return `<div class="srow stream-row ${p}"><span class="pf-dot"></span><span>${PF[p]}</span>
-          ${x ? `<a class="v nm" href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.displayName)}</a><button class="btn bare icon sm" data-unlink="${p}" title="Odpojit" aria-label="Odpojit ${PF[p]}">${IC.x}</button>`
-            : `<a class="btn sm ghost v" href="/auth/${p}">Propojit</a>`}</div>`;
-      }).join('')}
-      <p class="hint">Když budeš během inhousu vysílat, ostatní uvidí v lobby odkaz na stream.</p></div>` : '';
-
     const pct = (w, g) => Math.round((w / g) * 100);
     const roles = d.roles.map((r) => `<div class="srow">${roleIcon(r.role)}<span>${ROLE_LABEL[r.role]}</span>
       <span class="v">${r.games}×</span><span class="wrbar"><i style="width:${pct(r.wins, r.games)}%"></i></span><span class="v" style="margin-left:0;width:36px;text-align:right">${pct(r.wins, r.games)} %</span></div>`).join('');
@@ -712,15 +701,14 @@
               <button class="btn icon" aria-label="Přidat účet">${IC.plus}</button></form>` : ''}
             ${d.isMe && !d.accounts.some((a) => a.is_main) ? '<p class="hint">Hlavní účet musí být EUNE.</p>' : ''}
           </div>
-          ${streamCard}
           ${roles ? `<div class="card"><div class="card-head"><h2>Role</h2></div>${roles}</div>` : ''}
           ${champs ? `<div class="card"><div class="card-head"><h2>Championi</h2></div>${champs}</div>` : ''}
         </div>
       </div>`;
 
     const reload = async () => { await refreshMe(); viewProfile(id); };
-    app.querySelectorAll('#edit-profile, [data-edit]').forEach((b) => { b.onclick = () => openEditProfile(id); });
-    if (sub === 'edit' && d.isMe) openEditProfile(id);
+    app.querySelectorAll('#edit-profile, [data-edit]').forEach((b) => { b.onclick = () => openEditProfile(id, d.streams); });
+    if (sub === 'edit' && d.isMe) openEditProfile(id, d.streams);
     const f = $('#add-acc');
     if (f) f.onsubmit = async (e) => {
       e.preventDefault();
@@ -733,21 +721,18 @@
       if (!confirm('Odebrat účet?')) return;
       try { await api(`/api/me/accounts/${b.dataset.del}`, { method: 'DELETE' }); reload(); } catch (err) { toast(err.message, 'error'); }
     }; });
-    app.querySelectorAll('[data-unlink]').forEach((b) => { b.onclick = async () => {
-      if (!confirm(`Odpojit ${PF[b.dataset.unlink]}?`)) return;
-      try { await api(`/api/me/streams/${b.dataset.unlink}`, { method: 'DELETE' }); toast(`${PF[b.dataset.unlink]} odpojen`, 'success'); viewProfile(id); } catch (err) { toast(err.message, 'error'); }
-    }; });
     app.querySelectorAll('[data-main]').forEach((b) => { b.onclick = async () => {
       try { await api(`/api/me/accounts/${b.dataset.main}/main`, { method: 'POST' }); reload(); } catch (err) { toast(err.message, 'error'); }
     }; });
   }
 
   // ─────────── ÚPRAVA PROFILU ───────────
-  function openEditProfile(profileId) {
+  function openEditProfile(profileId, streams = []) {
     if (!S.me) return;
     const me = S.me;
     let main = me.main_role || null;
     let secondary = me.secondary_role || null;
+    document.getElementById('edit-root')?.remove();     // nikdy dvě okna přes sebe
     const root = document.createElement('div');
     root.id = 'edit-root';
     document.body.appendChild(root);
@@ -758,6 +743,18 @@
     const pick = (field, sel, withNone) => `<div class="role-pick${withNone ? ' with-none' : ''}" data-field="${field}">
       ${S.config.roles.map((r) => `<button type="button" class="rp${sel === r ? ' on' : ''}" data-role="${r}" ${field === 'secondary' && r === main ? 'disabled' : ''}>${roleIcon(r)}<span>${ROLE_LABEL[r]}</span></button>`).join('')}
       ${withNone ? `<button type="button" class="rp${!sel ? ' on' : ''}" data-role="">${IC.x}<span>Žádná</span></button>` : ''}</div>`;
+    const PF = { twitch: 'Twitch', kick: 'Kick' };
+    const streamFld = () => {
+      const on = Object.entries(S.config.streams || {}).filter(([, v]) => v).map(([p]) => p);
+      if (!on.length) return '';
+      return `<div class="fld"><span>Streamy <small class="faint">nepovinné</small></span><div class="edit-streams">
+        ${on.map((p) => {
+          const x = streams.find((y) => y.platform === p);
+          return `<div class="srow stream-row ${p}"><span class="pf-dot"></span><span>${PF[p]}</span>
+            ${x ? `<span class="v nm">${esc(x.displayName)}</span><button type="button" class="btn bare icon sm" data-unlink-m="${p}" title="Odpojit" aria-label="Odpojit ${PF[p]}">${IC.x}</button>`
+              : `<a class="btn sm ghost v" href="/auth/${p}">Propojit</a>`}</div>`;
+        }).join('')}</div><small class="hint">Když během inhousu vysíláš, ostatní uvidí v lobby odkaz na stream.</small></div>`;
+    };
     const draw = (nickVal) => {
       root.innerHTML = `<div class="overlay" data-backdrop><form class="card edit-box" id="edit-form" novalidate>
         <div class="card-head"><h2>Upravit profil</h2><button type="button" class="btn bare icon sm" data-cancel aria-label="Zavřít">${IC.x}</button></div>
@@ -766,11 +763,20 @@
           <small class="hint">Prázdné pole = jméno z Discordu (${esc(me.discord_name || me.username)})</small></label>
         <div class="fld"><span>Hlavní role <b class="req">*</b></span>${pick('main', main, false)}</div>
         <div class="fld"><span>Vedlejší role <small class="faint">nepovinné</small></span>${pick('secondary', secondary, true)}</div>
+        ${streamFld()}
         <div class="btn-row end"><button type="button" class="btn ghost" data-cancel>Zrušit</button><button class="btn" type="submit">Uložit</button></div>
       </form></div>`;
       const form = root.querySelector('#edit-form');
       root.querySelector('[data-backdrop]').addEventListener('click', (e) => { if (e.target.hasAttribute('data-backdrop')) close(); });
       root.querySelectorAll('[data-cancel]').forEach((b) => { b.onclick = close; });
+      root.querySelectorAll('[data-unlink-m]').forEach((b) => { b.onclick = async () => {
+        const p = b.dataset.unlinkM;
+        try {
+          const r = await api(`/api/me/streams/${p}`, { method: 'DELETE' });
+          streams = r.streams; toast(`${PF[p]} odpojen`, 'success'); draw(form.nickname.value);
+          if (route().name === 'profile') viewProfile(profileId);
+        } catch (err) { toast(err.message, 'error'); }
+      }; });
       root.querySelectorAll('.role-pick').forEach((g) => g.querySelectorAll('.rp').forEach((b) => {
         b.onclick = () => {
           const val = b.dataset.role || null;

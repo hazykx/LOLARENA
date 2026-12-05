@@ -541,6 +541,7 @@ button.opgg { border: 0; background: none; cursor: pointer; font-family: inherit
 .stream-row a.nm:hover { color: var(--accent); }
 .stream-row .btn.sm { height: 30px; }
 .stream-row + .stream-row { border-top: 1px solid var(--line); }
+.edit-streams { padding: 2px 14px; border-radius: 12px; background: var(--bg); border: 1px solid var(--line); }
 
 @keyframes tin { from { opacity: 0; transform: translateY(-6px); } }
 
