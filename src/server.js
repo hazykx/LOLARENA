@@ -19,6 +19,7 @@ const { parseRofl } = require('./rofl');
 const cdragon = require('./cdragon');
 const statsLib = require('./stats');
 const ranks = require('./ranks');
+const soloq = require('./soloq');
 
 if (config.onRailway && !config.persistentStorage) {
   console.warn('⚠️  Běžíš na Railway bez volume – databáze se při každém redeployi SMAŽE. Připoj volume (např. /data).');
@@ -289,6 +290,38 @@ app.get('/api/matches/:id', wrap((req) => {
   };
 }));
 
+// Scouting: 5 hráčů jednoho týmu – rank, top 5 soloq championů, top 5 inhouse championů na roli v tomto zápase
+app.get('/api/matches/:id/scout', auth, wrap(async (req) => {
+  const m = db.prepare('SELECT id FROM matches WHERE id = ?').get(req.params.id);
+  if (!m) throw Object.assign(new Error('Zápas neexistuje.'), { status: 404 });
+  const side = req.query.side === 'RED' ? 'RED' : 'BLUE';
+  const players = db.prepare(`SELECT p.user_id, p.role, u.username, u.avatar FROM match_players p
+    JOIN users u ON u.id = p.user_id WHERE p.match_id = ? AND p.team = ?`).all(m.id, side)
+    .sort((a, b) => config.roles.indexOf(a.role) - config.roles.indexOf(b.role));
+
+  await Promise.all(players.map((p) => ranks.ensureFresh(p.user_id, 2500)));   // rank + PUUID
+
+  const mainAcc = db.prepare('SELECT * FROM lol_accounts WHERE user_id = ? ORDER BY is_main DESC, id LIMIT 1');
+  const inhChamps = db.prepare(`SELECT p.champion, COUNT(*) AS games, SUM(p.win) AS wins FROM match_players p
+    JOIN matches m ON m.id = p.match_id WHERE p.user_id = ? AND p.role = ? AND m.status = 'finished' AND p.champion IS NOT NULL
+    GROUP BY p.champion ORDER BY games DESC, wins DESC LIMIT 5`);
+  const inhTotal = db.prepare(`SELECT COUNT(*) AS games, COALESCE(SUM(p.win), 0) AS wins FROM match_players p
+    JOIN matches m ON m.id = p.match_id WHERE p.user_id = ? AND p.role = ? AND m.status = 'finished'`);
+
+  const out = players.map((p) => {
+    const acc = mainAcc.get(p.user_id);
+    return {
+      user: { id: p.user_id, username: p.username, avatar: p.avatar },
+      role: p.role,
+      account: acc ? { game_name: acc.game_name, tag_line: acc.tag_line, region: acc.region, rank: ranks.parse(acc.rank_json) } : null,
+      soloq: acc?.puuid ? { champions: soloq.topChampions(acc.puuid), ...soloq.status(acc.puuid) } : null,
+      inhouse: { ...inhTotal.get(p.user_id, p.role), champions: inhChamps.all(p.user_id, p.role) },
+    };
+  });
+  soloq.prioritize(players.map((p) => mainAcc.get(p.user_id)).filter((a) => a?.puuid));
+  return { side, riotApi: !!config.riotApiKey, since: soloq.SEASON_START, players: out };
+}));
+
 app.post('/api/matches/:id/result', auth, upload.single('rofl'), wrap((req) => (
   results.uploadResult(Number(req.params.id), req.user.id, req.file?.buffer, isAdmin(req.user.id))
 )));
@@ -363,6 +396,7 @@ server.listen(config.port, () => {
   console.log(`Databáze: ${db.file}`);
 });
 bot.start().catch((e) => console.error('[bot] start selhal:', e.message));
+soloq.start();
 
 // Railway při redeployi posílá SIGTERM – zavřeme spojení a databázi čistě
 let stopping = false;

@@ -24,6 +24,7 @@
     check: svg('<path d="M5.5 12.5l4 4 9-9"/>'),
     voice: svg('<path d="M4.5 14v-2a7.5 7.5 0 0 1 15 0v2"/><rect x="3.5" y="13" width="4" height="6.5" rx="1.5"/><rect x="16.5" y="13" width="4" height="6.5" rx="1.5"/>'),
     upload: svg('<path d="M12 16V5M7 10l5-5 5 5M5 19h14"/>'),
+    scout: svg('<circle cx="10.5" cy="10.5" r="5.5"/><path d="M15 15l4.5 4.5"/>'),
     ext: svg('<path d="M14 5h5v5M19 5l-8 8M17 14v4a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 5 18V8.5A1.5 1.5 0 0 1 6.5 7H10"/>'),
   };
 
@@ -158,8 +159,8 @@
 
   // ─────────── router ───────────
   function route() {
-    const [name, id] = location.hash.replace(/^#\/?/, '').split('/');
-    return { name: name || 'home', id: id ? decodeURIComponent(id) : null };
+    const [name, id, sub] = location.hash.replace(/^#\/?/, '').split('/');
+    return { name: name || 'home', id: id ? decodeURIComponent(id) : null, sub: sub || null };
   }
   function render() {
     const r = route();
@@ -169,7 +170,8 @@
     document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === r.name));
     window.scrollTo(0, 0);
     const views = { home: viewHome, draft: viewDraft, match: viewMatch, profile: viewProfile, leaderboard: viewLeaderboard, stats: viewStats, matches: viewMatches, admin: viewAdmin };
-    (views[r.name] || viewHome)(r.id);
+    closeScout();
+    (views[r.name] || viewHome)(r.id, r.sub);
     renderDock();
   }
   window.addEventListener('hashchange', render);
@@ -442,7 +444,7 @@
   }
 
   // ─────────── ZÁPAS ───────────
-  async function viewMatch(id) {
+  async function viewMatch(id, sub) {
     S.matchId = id;
     emit('match_join', { id });
     let data;
@@ -502,7 +504,7 @@
     };
 
     const teamOpgg = (side) => opggMulti(S.config.roles.map((r) => players.find((p) => p.team === side && p.role === r)?.riot_id));
-    const opggLink = (side) => `<a class="opgg" href="${esc(teamOpgg(side))}" target="_blank" rel="noopener" title="Multisearch týmu ${sideName(side)} na OP.GG">OP.GG${IC.ext}</a>`;
+    const opggLink = (side) => `<button class="opgg" data-scout="${side}" title="Scouting týmu ${sideName(side)}">${IC.scout}Scout</button>`;
 
     const th = (side, pos) => {
       let res = '';
@@ -524,9 +526,9 @@
           <button class="btn bare icon" data-copy="${esc(m.lobby.password)}" title="Kopírovat" aria-label="Kopírovat heslo">${IC.copy}</button></div>
         ${voice}</div>
         <div class="scout">${v.myTeam
-          ? `<a class="btn" href="${esc(teamOpgg(v.myTeam === 'BLUE' ? 'RED' : 'BLUE'))}" target="_blank" rel="noopener">${IC.ext}Scout soupeře na OP.GG</a>
-             <a class="btn ghost" href="${esc(teamOpgg(v.myTeam))}" target="_blank" rel="noopener">Můj tým</a>`
-          : ['BLUE', 'RED'].map((s) => `<a class="btn ghost" href="${esc(teamOpgg(s))}" target="_blank" rel="noopener">${IC.ext}OP.GG ${sideName(s)}</a>`).join('')}
+          ? `<button class="btn" data-scout="${v.myTeam === 'BLUE' ? 'RED' : 'BLUE'}">${IC.scout}Scout soupeře</button>
+             <button class="btn ghost" data-scout="${v.myTeam}">Můj tým</button>`
+          : ['BLUE', 'RED'].map((s) => `<button class="btn ghost" data-scout="${s}">${IC.scout}Scout ${sideName(s)}</button>`).join('')}
           <span class="hint">Lobby zakládá kapitán Blue týmu.</span></div>`;
     }
 
@@ -572,6 +574,10 @@
     if ($('#confirm')) $('#confirm').onclick = act(`/api/matches/${id}/confirm`, 'Výsledek potvrzen');
     if ($('#dispute')) $('#dispute').onclick = () => { if (confirm('Rozporovat výsledek? Rozhodne admin.')) act(`/api/matches/${id}/dispute`, 'Výsledek rozporován')(); };
     if ($('#cancel')) $('#cancel').onclick = () => { if (confirm('Zrušit zápas bez změny ela?')) act(`/api/matches/${id}/cancel`, 'Zápas zrušen')(); };
+
+    const teams = { BLUE: teamOpgg('BLUE'), RED: teamOpgg('RED') };
+    app.querySelectorAll('[data-scout]').forEach((b) => { b.onclick = () => openScout(id, b.dataset.scout, teams); });
+    if (sub === 'scout') openScout(id, v.myTeam === 'BLUE' ? 'RED' : 'BLUE', teams);
 
     app.querySelectorAll('[data-test-rofl]').forEach((b) => {
       b.onclick = () => download(`/api/admin/matches/${id}/test-rofl?winner=${b.dataset.testRofl}`, `test-zapas-${id}-${b.dataset.testRofl}.rofl`);
@@ -679,6 +685,107 @@
       try { await api(`/api/me/accounts/${b.dataset.main}/main`, { method: 'POST' }); reload(); } catch (err) { toast(err.message, 'error'); }
     }; });
   }
+
+  // ─────────── SCOUTING ───────────
+  let scout = null; // { matchId, side, data, timer, opgg }
+  const wrClass = (wins, games) => { const w = games ? wins / games : 0; return games >= 3 && w >= 0.6 ? 'ok' : games >= 3 && w <= 0.4 ? 'bad' : ''; };
+  const wrCell = (wins, games) => `<div class="sc-num"><b class="${wrClass(wins, games)}">${games ? Math.round((wins / games) * 100) : 0} %</b><span>${games} ${plural(games, 'hra', 'hry', 'her')}</span></div>`;
+  const champRow = (c) => `<div class="sc-champ">${champIcon(c.champion, 30)}<span class="nm">${esc(champName(c.champion))}</span>${wrCell(c.wins, c.games)}</div>`;
+
+  function closeScout() {
+    if (!scout) return;
+    clearTimeout(scout.timer);
+    scout = null;
+    $('#scout-root').innerHTML = '';
+    document.body.style.overflow = '';
+  }
+
+  async function openScout(matchId, side, opgg) {
+    if (!S.me) { toast('Pro scouting se přihlas', 'error'); return; }
+    if (scout && scout.timer) clearTimeout(scout.timer);
+    scout = { matchId, side, data: null, timer: null, opgg: opgg || scout?.opgg || {} };
+    document.body.style.overflow = 'hidden';
+    renderScout();
+    await loadScout();
+  }
+
+  async function loadScout() {
+    const cur = scout;
+    if (!cur) return;
+    try {
+      const d = await api(`/api/matches/${cur.matchId}/scout?side=${cur.side}`);
+      if (scout !== cur) return;
+      cur.data = d;
+      renderScout();
+      // dokud se soloq zápasy načítají, obnovovat
+      const loading = d.riotApi && d.players.some((p) => p.soloq && (p.soloq.pending == null || p.soloq.pending > 0) && !p.soloq.error);
+      if (loading) cur.timer = setTimeout(loadScout, 4000);
+    } catch (e) { toast(e.message, 'error'); closeScout(); }
+  }
+
+  function scoutCard(p, d) {
+    const a = p.account;
+    const rk = a?.rank && !a.rank.error ? a.rank : null;
+    const r = rk?.solo || rk?.flex;
+    const rankHtml = !d.riotApi || !rk ? ''
+      : r ? `<div class="sc-rank"><img class="emblem" src="/cdn/rank/${r.tier.toLowerCase()}.png" width="48" height="36" alt="">
+          <div><b>${TIER_NAME(r.tier)}${APEX.includes(r.tier) ? '' : ` ${r.rank}`}</b><span>${r.lp} LP${rk.solo ? '' : ', Flex'}</span></div></div>`
+        : `<div class="sc-rank">${miniCrest(null)}<div><b class="muted">Unranked</b></div></div>`;
+    const record = r ? wrCell(r.wins, r.wins + r.losses) : '<div class="sc-num"><b class="faint">–</b></div>';
+
+    let soloq;
+    const sq = p.soloq;
+    if (!d.riotApi) soloq = '<p class="sc-note">Bez Riot API klíče</p>';
+    else if (!a) soloq = '<p class="sc-note">Hráč nemá účet</p>';
+    else if (a.rank?.error === 'notFound') soloq = '<p class="sc-note">Riot ID nenalezeno</p>';
+    else if (!sq) soloq = '<p class="sc-note">Načítám…</p>';
+    else {
+      const rows = sq.champions.map(champRow).join('');
+      const progress = sq.pending == null ? 'Načítám…'
+        : sq.pending > 0 ? `Načteno ${sq.total - sq.pending} z ${sq.total} her` : '';
+      soloq = (rows || (sq.pending === 0 ? '<p class="sc-note">Žádné soloq hry v sezóně</p>' : ''))
+        + (progress ? `<p class="sc-note${sq.pending == null ? '' : ' small'}">${progress}</p>` : '');
+    }
+
+    const inh = p.inhouse;
+    const inhouse = inh.champions.length ? inh.champions.map(champRow).join('') : '<p class="sc-note">Na této roli zatím nehrál</p>';
+
+    return `<div class="sc-card">
+      <div class="sc-top">
+        <a href="${profileHref(p.user.id)}" class="sc-who">${avatar(p.user, 64)}<span class="nm">${esc(p.user.username)}</span></a>
+        ${a ? `<a class="sc-rid" href="${esc(opggProfile(a))}" target="_blank" rel="noopener" title="Profil na OP.GG">${esc(a.game_name)}<span class="faint">#${esc(a.tag_line)}</span>${IC.ext}</a>` : ''}
+        ${rankHtml}
+      </div>
+      <div class="sc-sec sc-wr"><span class="sc-label">Ranked</span>${record}</div>
+      <div class="sc-sec"><span class="sc-label">Role</span><div class="sc-role">${roleIcon(p.role)}${ROLE_LABEL[p.role]}</div></div>
+      <div class="sc-sec"><span class="sc-label">Soloq championi</span>${soloq}</div>
+      <div class="sc-sec"><span class="sc-label">Inhouse – ${ROLE_LABEL[p.role]}${inh.games ? ` <span class="faint">${inh.games} ${plural(inh.games, 'hra', 'hry', 'her')}, ${Math.round((inh.wins / inh.games) * 100)} %</span>` : ''}</span>${inhouse}</div>
+    </div>`;
+  }
+
+  function renderScout() {
+    if (!scout) return;
+    const d = scout.data;
+    const since = d ? new Date(d.since).toLocaleDateString('cs-CZ') : '';
+    $('#scout-root').innerHTML = `<div class="overlay sc-overlay" data-close>
+      <div class="sc-panel" role="dialog" aria-modal="true" aria-label="Scouting týmu ${sideName(scout.side)}">
+        <div class="sc-head">
+          <h2>Scouting</h2>
+          <div class="seg sc-seg"><button class="${scout.side === 'BLUE' ? 'active' : ''}" data-side="BLUE">Blue</button><button class="${scout.side === 'RED' ? 'active' : ''}" data-side="RED">Red</button></div>
+          ${d?.riotApi ? `<span class="faint small">Soloq od ${since}</span>` : ''}
+          <span class="sp"></span>
+          ${scout.opgg[scout.side] ? `<a class="opgg" href="${esc(scout.opgg[scout.side])}" target="_blank" rel="noopener">OP.GG${IC.ext}</a>` : ''}
+          <button class="btn bare icon" data-close aria-label="Zavřít">${IC.x}</button>
+        </div>
+        <div class="sc-grid">${d ? d.players.map((p) => scoutCard(p, d)).join('') : '<div class="empty">Načítám…</div>'}</div>
+      </div></div>`;
+    const root = $('#scout-root');
+    root.querySelectorAll('[data-close]').forEach((el) => {
+      el.addEventListener('click', (e) => { if (e.target === el || el.tagName === 'BUTTON') closeScout(); });
+    });
+    root.querySelectorAll('[data-side]').forEach((b) => { b.onclick = () => openScout(scout.matchId, b.dataset.side); });
+  }
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && scout) closeScout(); });
 
   // ─────────── ADMIN ───────────
   async function download(url, name) {

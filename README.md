@@ -13,7 +13,9 @@ Node.js aplikace (Express + Socket.IO + SQLite + discord.js). Web i bot běží 
   - Chat **pro všechny** a **týmový chat**.
 - **Zápas** – vygeneruje se název lobby + heslo, bot vytvoří 2 voice roomky (BLUE/RED), pošle hráčům odkazy do DM a zobrazí je i na webu.
 - **Výsledek** – kapitán vítězného týmu nahraje `.rofl`. Web z něj přečte vítěze a statistiky (champion, KDA, CS, gold, damage, vision), zkontroluje, že hráči a strany sedí s draftem. Kapitán poraženého týmu výsledek **potvrdí** (nebo rozporuje → řeší admin). Pak se zapíšou statistiky, přepočítá elo (Elo, K=32, start 1000) a bot smaže voice roomky.
-- **Profil** – 1–3 LoL účty, hlavní musí být EUNE; statistiky, role, championi, historie.
+- **Profil** – 1–3 LoL účty, hlavní musí být EUNE; rank z Riot API, statistiky, role, championi, historie.
+- **Scouting** – u zápasu panel s 5 hráči týmu: rank, ranked winrate, top 5 soloq championů v sezóně (Match-v5,
+  ukládá se postupně na pozadí kvůli limitům klíče) a top 5 inhouse championů na roli, kterou hráč v zápase hraje.
 - **Žebříček** a **seznam zápasů**.
 
 ## Nastavení Discordu
