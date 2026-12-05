@@ -309,7 +309,7 @@ function publicDraft(d) {
   return {
     id: d.id, phase: d.phase, actor: d.actor, round: d.round, totalRounds: ROLES.length - 1,
     captainRole: d.captainRole,
-    captains: { A: pub(d.captains.A), B: pub(d.captains.B) },
+    captains: { A: { ...pub(d.captains.A), soloq: soloq(d.captains.A) }, B: { ...pub(d.captains.B), soloq: soloq(d.captains.B) } },
     side: d.side, firstChoice: d.firstChoice, firstPicker: d.firstPicker,
     teams: { A: mapTeam('A'), B: mapTeam('B') },
     pool: Object.fromEntries(Object.entries(d.pool).map(([r, ids]) => [r, ids.map((id) => ({ ...pub(id), fill: d.fill.has(id), soloq: soloq(id) }))])),
