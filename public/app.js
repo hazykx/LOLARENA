@@ -75,6 +75,17 @@
   const fmtDate = (ts) => new Date(ts).toLocaleString('cs-CZ', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' });
   const sideName = (s) => (s === 'BLUE' ? 'Blue' : 'Red');
   const sideChip = (s) => (s ? `<span class="chip-s ${s === 'BLUE' ? 'blue' : 'red'}">${sideName(s)}</span>` : '');
+  // Trest od admina: pauza do času / ban
+  const banText = (b) => (b.type === 'ban' ? 'Máš ban, do fronty se nedostaneš.' : `Máš pauzu od hraní do ${fmtDate(b.until)}.`) + (b.reason ? ` Důvod: ${b.reason}` : '');
+  const ago = (ts) => {
+    if (!ts) return 'nikdy';
+    const sec = (Date.now() - ts) / 1000;
+    if (sec < 90) return 'právě teď';
+    if (sec < 3600) return `před ${Math.round(sec / 60)} min`;
+    if (sec < 86400) return `před ${Math.round(sec / 3600)} h`;
+    const d = Math.round(sec / 86400);
+    return d === 1 ? 'včera' : `před ${d} dny`;
+  };
   const statusChip = (s) => `<span class="chip-s ${STATUS[s]?.[1] || 'off'}">${STATUS[s]?.[0] || esc(s)}</span>`;
   const delta = (n) => `<span class="${n >= 0 ? 'plus' : 'minus'}">${n >= 0 ? '+' : '−'}${Math.abs(n)}</span>`;
   const profileHref = (id) => `#/profile/${encodeURIComponent(id)}`;
@@ -267,7 +278,7 @@
     const joinBtn = (r) => {
       if (!interactive) return '';
       if (mine?.role === r) return '<button class="btn ghost" data-leave>Zrušit</button>';
-      return `<button class="btn" data-join="${r}" ${!hasMain || !S.me.main_role || busy ? 'disabled' : ''}>${mine ? 'Přepnout' : 'Hrát'}</button>`;
+      return `<button class="btn" data-join="${r}" ${!hasMain || !S.me.main_role || busy || S.me.ban ? 'disabled' : ''}>${mine ? 'Přepnout' : 'Hrát'}</button>`;
     };
     const waitList = (list, hint) => (list.length
       ? `<div class="wait" title="${hint}">${list.slice(0, 5).map((e) => avatar(e.user, 22)).join('')}<span>+${list.length}</span></div>`
@@ -277,6 +288,7 @@
     const note = $('#note');
     if (note) {
       const notes = [];
+      if (interactive && S.me.ban) notes.push(`<div class="note bad"><span>${esc(banText(S.me.ban))}</span></div>`);
       if (interactive && !S.me.main_role) notes.push(`<div class="note"><span>Vyplň svou hlavní roli.</span><a class="btn sm" href="${profileHref(S.me.id)}/edit">Upravit profil</a></div>`);
       if (interactive && !hasMain) notes.push(`<div class="note"><span>Pro hraní si přidej EUNE účet.</span><a class="btn sm" href="${profileHref(S.me.id)}">Přidat účet</a></div>`);
       note.innerHTML = notes.join('');
@@ -587,6 +599,14 @@
     const upload = v.canUpload ? `<label class="drop" id="drop"><input type="file" accept=".rofl" id="rofl" hidden>${IC.upload}
       <b>Nahrát replay vítěze</b><span class="muted small">Soubor .rofl stáhneš v klientu v historii zápasů.</span></label><p class="hint" id="upload-status"></p>` : '';
 
+    // Hlasování hráčů o zrušení (rozehraný zápas před nahráním výsledku)
+    const cv = m.cancelVote;
+    const cancelCard = cv ? `<div class="card status-card cancel-vote"><div><h2>Zrušení zápasu</h2>
+        <p>Zápas se zruší bez změny ela, až to potvrdí aspoň ${cv.need} hráči z každého týmu.</p>
+        <div class="cv">${['BLUE', 'RED'].map((s) => `<span class="cv-team ${s.toLowerCase()}"><b>${sideName(s)}</b>
+          ${Array.from({ length: cv.need }, (_, i) => `<i class="${i < cv[s] ? 'on' : ''}"></i>`).join('')}<small>${Math.min(cv[s], cv.need)}/${cv.need}</small></span>`).join('')}</div></div>
+        <div class="acts">${cv.mine ? '<button class="btn ghost" id="cv-undo">Vzít hlas zpět</button>' : '<button class="btn danger" id="cv-vote">Zrušit zápas</button>'}</div></div>` : '';
+
     const meta = [fmtDate(m.created_at), m.duration ? fmtDur(m.duration * 1000) : ''].filter(Boolean).join(', ');
     app.innerHTML = `
       <div class="mhead"><h1>Zápas #${m.id}</h1>${statusChip(m.status)}<span class="faint small">${meta}</span><span class="sp"></span>
@@ -598,7 +618,19 @@
         ${testRofl}
         ${hasScore ? scoreboard() : `<div class="vs"><div class="vs-head">${th('BLUE', 'left')}<span></span>${th('RED', 'right')}</div><div class="rows">${rows}</div></div>`}
         ${upload}
+        ${cancelCard}
       </div>`;
+
+    const vote = (yes) => async () => {
+      if (yes && !confirm('Hlasovat pro zrušení zápasu? Zruší se, až to potvrdí aspoň 3 hráči z každého týmu.')) return;
+      try {
+        const r = await api(`/api/matches/${id}/cancel-vote`, { method: 'POST', body: { vote: yes } });
+        toast(r.cancelled ? 'Zápas zrušen' : yes ? 'Hlas pro zrušení zaznamenán' : 'Hlas vzat zpět', 'success');
+        refreshMe(); viewMatch(id);
+      } catch (e) { toast(e.message, 'error'); }
+    };
+    if ($('#cv-vote')) $('#cv-vote').onclick = vote(true);
+    if ($('#cv-undo')) $('#cv-undo').onclick = vote(false);
 
     app.querySelectorAll('[data-copy]').forEach((b) => {
       b.onclick = () => navigator.clipboard.writeText(b.dataset.copy).then(() => toast('Zkopírováno', 'success'));
@@ -915,9 +947,100 @@
     } catch (e) { toast(e.message, 'error'); }
   }
 
+  // ─────────── admin: hráči, pauzy a bany ───────────
+  async function loadPlayers() {
+    try { S.players = (await api('/api/admin/users')).users; } catch (e) { toast(e.message, 'error'); S.players = []; }
+    renderPlayers();
+  }
+  function renderPlayers() {
+    const list = $('#pl-list');
+    if (!list || !S.players) return;
+    const q = ($('#pl-q')?.value || '').trim().toLowerCase();
+    const f = $('#pl-filter .active')?.dataset.f || 'all';
+    const rows = S.players.filter((u) => (f === 'all' || (f === 'online' && u.online) || (f === 'ban' && u.ban))
+      && (!q || [u.username, u.discord_name, u.riot_id].some((x) => x && x.toLowerCase().includes(q))));
+    $('#pl-count').textContent = `${S.players.length} registrovaných, ${S.players.filter((u) => u.online).length} online`;
+    if (!rows.length) { list.innerHTML = '<div class="empty">Nikdo neodpovídá filtru</div>'; return; }
+    const activity = (u) => {
+      const st = u.status || {};
+      if (st.activeMatch) return `<a class="chip-s run" href="#/match/${st.activeMatch}">Hraje #${st.activeMatch}</a>`;
+      if (st.draft) return '<span class="chip-s run">Draft</span>';
+      if (st.readyCheck) return '<span class="chip-s run">Potvrzuje hru</span>';
+      if (st.queue) return `<span class="chip-s">Fronta: ${ROLE_LABEL[st.queue.role]}</span>`;
+      return u.online ? '<span class="pl-on">Online</span>' : `<span class="faint">${ago(u.last_seen)}</span>`;
+    };
+    const ban = (u) => (u.ban
+      ? `<span class="chip-s ${u.ban.type === 'ban' ? 'bad' : 'warn'}" title="${esc(u.ban.reason || 'bez důvodu')}${u.ban.byName ? ` · ${esc(u.ban.byName)}` : ''}">${u.ban.type === 'ban' ? 'Ban' : `Pauza do ${fmtDate(u.ban.until)}`}</span>
+         ${u.ban.reason ? `<small class="pl-why">${esc(u.ban.reason)}</small>` : ''}`
+      : '<span class="faint">–</span>');
+    const acts = (u) => {
+      if (u.isAdmin) return '<span class="chip-s off">Admin</span>';
+      if (u.ban) return `<button class="btn sm ghost" data-unban="${esc(u.id)}">Zrušit trest</button>`;
+      return `<button class="btn sm ghost" data-ban="${esc(u.id)}" data-type="pause">Pauza</button><button class="btn sm danger" data-ban="${esc(u.id)}" data-type="ban">Ban</button>`;
+    };
+    list.innerHTML = `<div class="prow head"><span>Hráč</span><span>Hlavní účet</span><span class="num">Elo</span><span>Aktivita</span><span>Trest</span><span></span></div>`
+      + rows.map((u) => `<div class="prow${u.ban ? ' banned' : ''}">
+        <a class="pl-who" href="${profileHref(u.id)}"><span class="pl-av${u.online ? ' on' : ''}">${avatar(u, 34)}</span>
+          <span style="min-width:0"><b class="nm">${esc(u.username)}</b>${u.discord_name && u.discord_name !== u.username ? `<small>${esc(u.discord_name)}</small>` : ''}</span></a>
+        <span class="pl-acc">${u.main_role ? roleIcon(u.main_role) : ''}<span class="nm">${u.riot_id ? esc(u.riot_id) : '<span class="faint">bez účtu</span>'}</span></span>
+        <span class="num pl-elo">${u.elo}</span>
+        <span>${activity(u)}</span>
+        <span class="pl-ban${u.ban ? '' : ' none'}">${ban(u)}</span>
+        <span class="pl-acts">${acts(u)}</span></div>`).join('');
+    list.querySelectorAll('[data-ban]').forEach((b) => { b.onclick = () => openBan(S.players.find((u) => u.id === b.dataset.ban), b.dataset.type); });
+    list.querySelectorAll('[data-unban]').forEach((b) => { b.onclick = async () => {
+      const u = S.players.find((x) => x.id === b.dataset.unban);
+      if (!confirm(`Zrušit trest hráči ${u.username}?`)) return;
+      try { await api(`/api/admin/users/${encodeURIComponent(u.id)}/unban`, { method: 'POST' }); toast('Trest zrušen', 'success'); loadPlayers(); }
+      catch (e) { toast(e.message, 'error'); }
+    }; });
+  }
+  // Okno s trestem: pauza (délka) nebo ban, důvod uvidí hráč
+  function openBan(u, type = 'pause') {
+    if (!u) return;
+    const DUR = [[30, '30 min'], [60, '1 hodina'], [1440, '1 den'], [4320, '3 dny'], [10080, '7 dní'], [43200, '30 dní']];
+    let minutes = 1440;
+    document.getElementById('edit-root')?.remove();
+    const root = document.createElement('div');
+    root.id = 'edit-root';
+    document.body.appendChild(root);
+    const close = () => root.remove();
+    const draw = (reason = '') => {
+      root.innerHTML = `<div class="overlay" data-backdrop><form class="card edit-box" id="ban-form" novalidate>
+        <div class="card-head"><h2>Trest pro ${esc(u.username)}</h2><button type="button" class="btn bare icon sm" data-cancel aria-label="Zavřít">${IC.x}</button></div>
+        <div class="fld"><span>Typ</span><div class="seg ban-seg"><button type="button" data-t="pause" class="${type === 'pause' ? 'active' : ''}">Pauza</button><button type="button" data-t="ban" class="${type === 'ban' ? 'active' : ''}">Ban</button></div></div>
+        ${type === 'pause' ? `<div class="fld"><span>Délka</span><div class="dur">${DUR.map(([m, l]) => `<button type="button" class="rp${m === minutes ? ' on' : ''}" data-m="${m}">${l}</button>`).join('')}</div>
+          <small class="hint">Do ${fmtDate(Date.now() + minutes * 60000)}</small></div>` : ''}
+        <label class="fld"><span>Důvod <small class="faint">nepovinné, hráč ho uvidí</small></span><input class="input" name="reason" maxlength="200" autocomplete="off" value="${esc(reason)}"></label>
+        <p class="hint">${type === 'ban' ? 'Ban platí, dokud ho nezrušíš.' : 'Pauza skončí sama.'} Hráč hned vypadne z fronty a nepřidá se do ní ani přes Discord. Rozehraný zápas se nepřeruší.</p>
+        <div class="btn-row end"><button type="button" class="btn ghost" data-cancel>Zrušit</button><button class="btn danger" type="submit">${type === 'ban' ? 'Dát ban' : 'Dát pauzu'}</button></div>
+      </form></div>`;
+      const form = root.querySelector('#ban-form');
+      root.querySelector('[data-backdrop]').addEventListener('click', (e) => { if (e.target.hasAttribute('data-backdrop')) close(); });
+      root.querySelectorAll('[data-cancel]').forEach((b) => { b.onclick = close; });
+      root.querySelectorAll('[data-t]').forEach((b) => { b.onclick = () => { type = b.dataset.t; draw(form.reason.value); }; });
+      root.querySelectorAll('[data-m]').forEach((b) => { b.onclick = () => { minutes = Number(b.dataset.m); draw(form.reason.value); }; });
+      form.onsubmit = async (e) => {
+        e.preventDefault();
+        try {
+          await api(`/api/admin/users/${encodeURIComponent(u.id)}/ban`, { method: 'POST', body: { type, minutes, reason: form.reason.value } });
+          toast(type === 'ban' ? `${u.username} má ban` : `${u.username} má pauzu`, 'success');
+          close(); loadPlayers();
+        } catch (err) { toast(err.message, 'error'); }
+      };
+    };
+    draw();
+  }
+
   function viewAdmin() {
     if (!S.me?.isAdmin) { app.innerHTML = '<div class="empty">Jen pro adminy</div>'; return; }
     app.innerHTML = `<h1 class="page-title">Admin</h1>
+      <div class="card players-card">
+        <div class="card-head"><h2>Hráči</h2><span class="faint small" id="pl-count"></span></div>
+        <div class="pl-tools"><input class="input" id="pl-q" placeholder="Hledat jméno, Discord nebo Riot ID" autocomplete="off">
+          <div class="seg" id="pl-filter"><button data-f="all" class="active">Všichni</button><button data-f="online">Online</button><button data-f="ban">S trestem</button></div></div>
+        <div class="pl-list" id="pl-list"><div class="empty">Načítám…</div></div>
+      </div>
       <div class="admin-grid">
         <div class="card">
           <div class="card-head"><h2>Test s boty</h2></div>
@@ -937,6 +1060,12 @@
         </div>
       </div>
       <div id="chk-out"></div>`;
+
+    loadPlayers();
+    $('#pl-q').oninput = () => renderPlayers();
+    $('#pl-filter').querySelectorAll('button').forEach((b) => { b.onclick = () => {
+      $('#pl-filter').querySelectorAll('button').forEach((x) => x.classList.toggle('active', x === b)); renderPlayers();
+    }; });
 
     $('#bots-fill').onclick = async () => {
       try { const r = await api('/api/admin/bots/fill', { method: 'POST' }); toast(r.added ? `Přidáno botů: ${r.added}` : 'Fronta je už plná', 'success'); location.hash = '#/'; }
@@ -1096,6 +1225,7 @@
     if (id === S.draftId) setTimeout(() => { if (S.draftId === id) location.hash = `#/match/${matchId}`; }, 2500);
   });
   socket.on('match_update', ({ id }) => { refreshMe(); if (String(id) === String(S.matchId)) viewMatch(String(id)); });
+  socket.on('me_changed', async () => { await refreshMe(); if (route().name === 'home') render(); });
   socket.on('matches_changed', () => { if (route().name === 'home' && S.me) loadLive(); });
   socket.on('connect', () => {
     if (S.draftId) emit('draft_join', { id: S.draftId }).then((r) => { if (r?.state) { S.draft = r.state; S.chat = r.chat; renderDraft(); renderChat(); } });

@@ -21,6 +21,7 @@ const statsLib = require('./stats');
 const ranks = require('./ranks');
 const soloq = require('./soloq');
 const streams = require('./streams');
+const bans = require('./bans');
 
 if (config.onRailway && !config.persistentStorage) {
   console.warn('⚠️  Běžíš na Railway bez volume – databáze se při každém redeployi SMAŽE. Připoj volume (např. /data).');
@@ -191,7 +192,8 @@ app.get('/api/config', (req, res) => res.json({
 app.get('/api/me', (req, res) => {
   const u = req.session.userId && getUser(req.session.userId);
   if (!u) return res.json({ user: null });
-  res.json({ user: { ...u, isAdmin: isAdmin(u.id) }, accounts: getAccounts(u.id), status: game.getUserStatus(u.id) });
+  db.prepare('UPDATE users SET last_seen = ? WHERE id = ?').run(Date.now(), u.id);
+  res.json({ user: { ...u, isAdmin: isAdmin(u.id), ban: bans.active(u) }, accounts: getAccounts(u.id), status: game.getUserStatus(u.id) });
 });
 
 // Úprava profilu: přezdívka (prázdná = jméno z Discordu), hlavní role (povinná) a vedlejší role
@@ -354,6 +356,7 @@ app.get('/api/matches/:id', wrap(async (req) => {
       voice: live && voice ? (admin ? voice : myTeam ? { [myTeam]: voice[myTeam] } : null) : null,
       pending: pending && (me || admin) ? { winner: pending.winner, duration: pending.duration, stats: pending.stats } : null,
       reportedBy: m.reported_by, loserCaptain, draftLog: draft?.log || [],
+      cancelVote: me ? results.cancelVoteState(m, uid) : null,
     },
     players,
     viewer: {
@@ -401,6 +404,7 @@ app.post('/api/matches/:id/result', auth, upload.single('rofl'), wrap((req) => (
 )));
 app.post('/api/matches/:id/confirm', auth, wrap((req) => results.confirmResult(Number(req.params.id), req.user.id, isAdmin(req.user.id))));
 app.post('/api/matches/:id/dispute', auth, wrap((req) => results.disputeResult(Number(req.params.id), req.user.id, isAdmin(req.user.id))));
+app.post('/api/matches/:id/cancel-vote', auth, wrap((req) => results.voteCancel(Number(req.params.id), req.user.id, req.body?.vote !== false)));
 app.post('/api/matches/:id/cancel', auth, wrap((req) => {
   if (!isAdmin(req.user.id)) throw Object.assign(new Error('Jen pro adminy.'), { status: 403 });
   return results.cancelMatch(Number(req.params.id));
@@ -411,6 +415,44 @@ function adminOnly(req, res, next) {
   if (!isAdmin(req.user.id)) return res.status(403).json({ error: 'Jen pro adminy.' });
   next();
 }
+// ─────────────── Admin: hráči, pauzy a bany ───────────────
+app.get('/api/admin/users', auth, adminOnly, wrap(() => {
+  const online = game.onlineUserIds();
+  const rows = db.prepare(`SELECT u.id, u.username, u.discord_name, u.avatar, u.elo, u.wins, u.losses, u.created_at, u.last_seen,
+      u.main_role, u.ban_until, u.ban_permanent, u.ban_reason, u.ban_by, u.ban_at,
+      (SELECT b.username FROM users b WHERE b.id = u.ban_by) AS ban_by_name,
+      (SELECT game_name || '#' || tag_line FROM lol_accounts a WHERE a.user_id = u.id AND a.is_main = 1) AS riot_id
+    FROM users u WHERE u.id NOT LIKE 'bot-%'`).all();
+  return {
+    users: rows.map((u) => ({
+      id: u.id, username: u.username, discord_name: u.discord_name, avatar: u.avatar, elo: u.elo, wins: u.wins, losses: u.losses,
+      created_at: u.created_at, last_seen: u.last_seen, main_role: u.main_role, riot_id: u.riot_id,
+      online: online.has(u.id), status: game.getUserStatus(u.id), isAdmin: isAdmin(u.id),
+      ban: bans.active(u) && { ...bans.active(u), byName: u.ban_by_name },
+    })).sort((a, b) => (b.online - a.online) || ((b.last_seen || b.created_at) - (a.last_seen || a.created_at))),
+  };
+}));
+app.post('/api/admin/users/:id/ban', auth, adminOnly, wrap((req) => {
+  const u = getUser(req.params.id);
+  if (!u) throw Object.assign(new Error('Hráč neexistuje.'), { status: 404 });
+  if (isAdmin(u.id)) throw new Error('Adminovi trest dát nejde.');
+  const type = req.body?.type === 'ban' ? 'ban' : 'pause';
+  const reason = String(req.body?.reason || '').trim().replace(/\s+/g, ' ').slice(0, 200);
+  const ban = bans.set(u.id, { type, minutes: req.body?.minutes, reason }, req.user.id);
+  game.kick(u.id);
+  bot.dm(u.id, `⛔ ${bans.message(ban)}`);
+  return { ban };
+}));
+app.post('/api/admin/users/:id/unban', auth, adminOnly, wrap((req) => {
+  const u = getUser(req.params.id);
+  if (!u) throw Object.assign(new Error('Hráč neexistuje.'), { status: 404 });
+  if (!bans.active(u)) return { ok: true };
+  bans.clear(u.id);
+  io.to(game.userRoom(u.id)).emit('me_changed');
+  bot.dm(u.id, '✅ Trest ti byl zrušen, můžeš zase hrát.');
+  return { ok: true };
+}));
+
 app.post('/api/admin/bots/fill', auth, adminOnly, wrap((req) => testbots.fillQueue(req.user.id)));
 app.post('/api/admin/bots/cleanup', auth, adminOnly, wrap(() => testbots.cleanup()));
 app.get('/api/admin/matches/:id/test-rofl', auth, adminOnly, (req, res) => {
@@ -444,6 +486,7 @@ io.on('connection', (socket) => {
   if (user) {
     socket.join(game.userRoom(uid));
     game.onConnect(socket, uid);
+    db.prepare('UPDATE users SET last_seen = ? WHERE id = ?').run(Date.now(), uid);
   }
   socket.emit('queue_state', game.queueSnapshot());
 

@@ -108,6 +108,15 @@ addColumn('users', 'name_custom', 'INTEGER NOT NULL DEFAULT 0'); // 1 = hráč s
 addColumn('users', 'main_role', 'TEXT');                    // informativní, povinná pro frontu
 addColumn('users', 'secondary_role', 'TEXT');
 addColumn('match_players', 'is_fill', 'INTEGER NOT NULL DEFAULT 0'); // dříve FILL ve frontě (už se nepoužívá)
+// tresty od adminů (pauza do času / ban natrvalo) a poslední aktivita
+addColumn('users', 'ban_until', 'INTEGER');
+addColumn('users', 'ban_permanent', 'INTEGER NOT NULL DEFAULT 0');
+addColumn('users', 'ban_reason', 'TEXT');
+addColumn('users', 'ban_by', 'TEXT');
+addColumn('users', 'ban_at', 'INTEGER');
+addColumn('users', 'last_seen', 'INTEGER');
+// hlasy hráčů pro zrušení rozehraného zápasu (JSON pole user id)
+addColumn('matches', 'cancel_votes', 'TEXT');
 db.exec('UPDATE users SET discord_name = username WHERE discord_name IS NULL');
 
 db.getSetting = (key) => db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value ?? null;

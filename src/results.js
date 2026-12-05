@@ -136,4 +136,37 @@ function cancelMatch(matchId) {
   game.emitMatchUpdate(matchId);
 }
 
-module.exports = { uploadResult, confirmResult, disputeResult, cancelMatch };
+// Hlasování hráčů o zrušení zápasu: zruší se, až pro to bude aspoň 3 z každého týmu.
+// Jen rozehraný zápas před nahráním výsledku. Testovací boti hlasují spolu s člověkem.
+const CANCEL_NEED = 3;
+function cancelVoteState(m, uid) {
+  if (!m || m.status !== 'in_progress') return null;
+  const votes = new Set(JSON.parse(m.cancel_votes || '[]'));
+  const out = { BLUE: 0, RED: 0, need: CANCEL_NEED, mine: votes.has(uid) };
+  for (const p of db.prepare('SELECT user_id, team FROM match_players WHERE match_id = ?').all(m.id)) {
+    if (votes.has(p.user_id)) out[p.team]++;
+  }
+  return out;
+}
+
+function voteCancel(matchId, userId, vote) {
+  const m = getMatch(matchId);
+  if (!m || m.status !== 'in_progress') throw httpErr(400, 'Zrušit jde jen rozehraný zápas před nahráním výsledku.');
+  const players = db.prepare('SELECT user_id FROM match_players WHERE match_id = ?').all(matchId).map((p) => p.user_id);
+  if (!players.includes(userId)) throw httpErr(403, 'Hlasovat můžou jen hráči zápasu.');
+  const votes = new Set(JSON.parse(m.cancel_votes || '[]'));
+  if (vote) {
+    votes.add(userId);
+    for (const p of players) if (game.isBot(p)) votes.add(p);
+  } else votes.delete(userId);
+  db.prepare('UPDATE matches SET cancel_votes = ? WHERE id = ?').run(JSON.stringify([...votes]), matchId);
+  const st = cancelVoteState({ ...m, cancel_votes: JSON.stringify([...votes]) }, userId);
+  if (st.BLUE >= CANCEL_NEED && st.RED >= CANCEL_NEED) {
+    cancelMatch(matchId);
+    return { cancelled: true };
+  }
+  game.emitMatchUpdate(matchId);
+  return { cancelled: false, votes: st };
+}
+
+module.exports = { uploadResult, confirmResult, disputeResult, cancelMatch, voteCancel, cancelVoteState };

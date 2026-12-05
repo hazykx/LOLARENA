@@ -5,6 +5,7 @@ const config = require('./config');
 const bot = require('./bot');
 const streams = require('./streams');
 const ranks = require('./ranks');
+const bans = require('./bans');
 
 const ROLES = config.roles;
 let io = null;
@@ -92,6 +93,8 @@ function joinQueue(userId, role, source = 'web') {
   if (!db.prepare('SELECT main_role FROM users WHERE id = ?').get(userId)?.main_role) {
     throw new Error('Nejdřív si v profilu vyplň hlavní roli.');
   }
+  const ban = bans.get(userId);
+  if (ban) throw new Error(bans.message(ban));
   const st = userState.get(userId);
   if (st) throw new Error(st.type === 'ready' ? 'Právě probíhá potvrzení hry.' : 'Právě jsi v draftu.');
   if (activeMatchId(userId)) throw new Error('Máš rozehraný zápas – nejdřív musí být potvrzen jeho výsledek.');
@@ -506,6 +509,21 @@ async function onDisconnect(userId) {
   disconnectTimers.set(userId, t);
 }
 
+// Trest od admina: pryč z fronty, rozběhnuté potvrzení hry = odmítnutí. Draft ani rozehraný zápas se nepřeruší.
+function kick(userId) {
+  leaveQueue(userId);
+  const st = userState.get(userId);
+  if (st?.type === 'ready') { const rc = readyChecks.get(st.id); if (rc) replaceOrCancel(rc, [userId]); }
+  io?.to(userRoom(userId)).emit('me_changed');
+}
+
+// Kdo má otevřený web (socket v místnosti user:<id>)
+function onlineUserIds() {
+  const out = new Set();
+  for (const room of io?.sockets.adapter.rooms.keys() || []) if (room.startsWith('user:')) out.add(room.slice(5));
+  return out;
+}
+
 // Streamy: kdo je teď v draftu (kontrola vysílání) + nový stav draftu, když někdo začne/přestane vysílat
 const draftUserIds = () => [...drafts.values()].filter((d) => d.phase !== 'done').flatMap((d) => Object.keys(d.roles));
 function refreshDrafts(userIds) {
@@ -527,5 +545,5 @@ module.exports = {
   init, joinQueue, leaveQueue, queueSnapshot, broadcastQueue, getUserStatus,
   respondReady, draftJoin, draftAction, draftChat, emitMatchUpdate, onConnect, onDisconnect,
   userRoom, isInQueue: (uid) => queue.some((e) => e.userId === uid),
-  isBot, removeFromQueue, anyInGame, draftUserIds, refreshDrafts,
+  isBot, removeFromQueue, anyInGame, draftUserIds, refreshDrafts, kick, onlineUserIds,
 };

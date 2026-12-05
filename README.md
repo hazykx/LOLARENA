@@ -22,6 +22,10 @@ Node.js aplikace (Express + Socket.IO + SQLite + discord.js). Web i bot běží 
   ukládá se postupně na pozadí kvůli limitům klíče) a top 5 inhouse championů na roli, kterou hráč v zápase hraje.
 - **Streamy** – hráč si v profilu propojí Twitch a/nebo Kick (OAuth, ověří se, že kanál je jeho). Když během draftu nebo zápasu vysílá,
   v lobby se ukáže „Živě“ s odkazem na stream; na profilu je odkaz na kanál.
+- **Zrušení zápasu** – během hry (před nahráním výsledku) můžou hráči hlasovat „Zrušit zápas“; zruší se bez změny ela,
+  až pro to budou aspoň 3 hráči z každého týmu. Admin může zápas zrušit rovnou.
+- **Admin: hráči** – seznam všech registrovaných (online, aktivita, hlavní účet), pauza od hraní na čas nebo ban s důvodem.
+  Hráč s trestem vypadne z fronty a nepřidá se do ní (web ani Discord); bot mu pošle DM.
 - **Žebříček** a **seznam zápasů**.
 
 ## Nastavení Discordu
@@ -113,6 +117,7 @@ src/server.js    HTTP API, Discord OAuth, Socket.IO
 src/game.js      fronta, accept, draft, chat
 src/results.js   nahrání ROFL, potvrzení, elo
 src/rofl.js      parser .rofl
+src/bans.js      pauzy a bany od adminů
 src/bot.js       Discord bot (fronta v roomce queue, voice roomky, DM s přijetím hry, oznámení)
 src/streams.js   Twitch/Kick propojení a kontrola, kdo vysílá
 src/db.js        SQLite schéma
