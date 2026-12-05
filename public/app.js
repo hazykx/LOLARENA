@@ -24,6 +24,7 @@
     check: svg('<path d="M5.5 12.5l4 4 9-9"/>'),
     voice: svg('<path d="M4.5 14v-2a7.5 7.5 0 0 1 15 0v2"/><rect x="3.5" y="13" width="4" height="6.5" rx="1.5"/><rect x="16.5" y="13" width="4" height="6.5" rx="1.5"/>'),
     upload: svg('<path d="M12 16V5M7 10l5-5 5 5M5 19h14"/>'),
+    edit: svg('<path d="M14.5 5.5l4 4M4.5 19.5l1-4.5L15.5 5a1.4 1.4 0 0 1 2 0l1.5 1.5a1.4 1.4 0 0 1 0 2L9 18.5z"/>'),
     scout: svg('<circle cx="10.5" cy="10.5" r="5.5"/><path d="M15 15l4.5 4.5"/>'),
     ext: svg('<path d="M14 5h5v5M19 5l-8 8M17 14v4a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 5 18V8.5A1.5 1.5 0 0 1 6.5 7H10"/>'),
   };
@@ -250,8 +251,10 @@
     $('#meter').innerHTML = `${Array.from({ length: 10 }, (_, i) => `<i class="${i < filled ? 'on' : ''}"></i>`).join('')}<b>${filled}/10</b>`;
     const note = $('#note');
     if (note) {
-      note.innerHTML = interactive && !hasMain
-        ? `<div class="note"><span>Pro hraní si přidej EUNE účet.</span><a class="btn sm" href="${profileHref(S.me.id)}">Přidat účet</a></div>` : '';
+      const notes = [];
+      if (interactive && !S.me.main_role) notes.push(`<div class="note"><span>Vyplň svou hlavní roli.</span><a class="btn sm" href="${profileHref(S.me.id)}/edit">Upravit profil</a></div>`);
+      if (interactive && !hasMain) notes.push(`<div class="note"><span>Pro hraní si přidej EUNE účet.</span><a class="btn sm" href="${profileHref(S.me.id)}">Přidat účet</a></div>`);
+      note.innerHTML = notes.join('');
     }
 
     rolesEl.innerHTML = roles.map((r) => {
@@ -273,7 +276,7 @@
       if (interactive) {
         btn = isMine
           ? '<button class="btn ghost" data-leave>Zrušit</button>'
-          : `<button class="btn" data-join="${r}" ${!hasMain || busy ? 'disabled' : ''}>${mine ? 'Přepnout' : 'Hrát'}</button>`;
+          : `<button class="btn" data-join="${r}" ${!hasMain || !S.me.main_role || busy ? 'disabled' : ''}>${mine ? 'Přepnout' : 'Hrát'}</button>`;
       }
       return `<div class="role${isMine ? ' mine' : ''}${list.length >= 2 ? ' full' : ''}">
         <div class="role-top">${roleIcon(r)}<b>${ROLE_LABEL[r]}</b><span class="cnt">${Math.min(2, list.length)}/2</span></div>
@@ -605,7 +608,7 @@
   }
 
   // ─────────── PROFIL ───────────
-  async function viewProfile(id) {
+  async function viewProfile(id, sub) {
     if (!id) { location.hash = S.me ? profileHref(S.me.id) : '#/'; return; }
     let d;
     try { d = await api(`/api/users/${encodeURIComponent(id)}`); } catch (e) { app.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
@@ -640,7 +643,10 @@
 
     app.innerHTML = `
       <div class="phead">${avatar(u, 72)}
-        <div><h1>${esc(u.username)}</h1><div class="muted">${d.rank ? `${d.rank}. místo v žebříčku` : 'Zatím bez zápasu'}</div></div>
+        <div style="min-width:0"><div class="pname"><h1>${esc(u.username)}</h1>${d.isMe ? `<button class="btn ghost sm" id="edit-profile">${IC.edit}Upravit profil</button>` : ''}</div>
+          <div class="proles">${u.main_role ? `<span class="prole" title="Hlavní role">${roleIcon(u.main_role)}${ROLE_LABEL[u.main_role]}</span>` : d.isMe ? '<button class="prole missing" data-edit>Vyplň hlavní roli</button>' : ''}
+            ${u.secondary_role ? `<span class="prole sec" title="Vedlejší role">${roleIcon(u.secondary_role)}${ROLE_LABEL[u.secondary_role]}</span>` : ''}
+            <span class="muted small">${d.rank ? `${d.rank}. místo v žebříčku` : 'Zatím bez zápasu'}</span></div></div>
         <div class="phead-right">${rankBlock(d.accounts.find((x) => x.is_main) || d.accounts[0])}<div class="pelo"><b>${u.elo}</b><span>elo</span></div></div></div>
       <div class="strip">
         <div><b>${games}</b><span>Zápasy</span></div>
@@ -669,6 +675,8 @@
       </div>`;
 
     const reload = async () => { await refreshMe(); viewProfile(id); };
+    app.querySelectorAll('#edit-profile, [data-edit]').forEach((b) => { b.onclick = () => openEditProfile(id); });
+    if (sub === 'edit' && d.isMe) openEditProfile(id);
     const f = $('#add-acc');
     if (f) f.onsubmit = async (e) => {
       e.preventDefault();
@@ -684,6 +692,58 @@
     app.querySelectorAll('[data-main]').forEach((b) => { b.onclick = async () => {
       try { await api(`/api/me/accounts/${b.dataset.main}/main`, { method: 'POST' }); reload(); } catch (err) { toast(err.message, 'error'); }
     }; });
+  }
+
+  // ─────────── ÚPRAVA PROFILU ───────────
+  function openEditProfile(profileId) {
+    if (!S.me) return;
+    const me = S.me;
+    let main = me.main_role || null;
+    let secondary = me.secondary_role || null;
+    const root = document.createElement('div');
+    root.id = 'edit-root';
+    document.body.appendChild(root);
+    const close = () => {
+      root.remove();
+      if (/\/edit$/.test(location.hash)) history.replaceState(null, '', `#/profile/${encodeURIComponent(profileId)}`);
+    };
+    const pick = (field, sel, withNone) => `<div class="role-pick${withNone ? ' with-none' : ''}" data-field="${field}">
+      ${S.config.roles.map((r) => `<button type="button" class="rp${sel === r ? ' on' : ''}" data-role="${r}" ${field === 'secondary' && r === main ? 'disabled' : ''}>${roleIcon(r)}<span>${ROLE_LABEL[r]}</span></button>`).join('')}
+      ${withNone ? `<button type="button" class="rp${!sel ? ' on' : ''}" data-role="">${IC.x}<span>Žádná</span></button>` : ''}</div>`;
+    const draw = (nickVal) => {
+      root.innerHTML = `<div class="overlay" data-backdrop><form class="card edit-box" id="edit-form" novalidate>
+        <div class="card-head"><h2>Upravit profil</h2><button type="button" class="btn bare icon sm" data-cancel aria-label="Zavřít">${IC.x}</button></div>
+        <label class="fld"><span>Přezdívka</span>
+          <input class="input" name="nickname" maxlength="20" autocomplete="off" placeholder="${esc(me.discord_name || me.username)}" value="${esc(nickVal)}">
+          <small class="hint">Prázdné pole = jméno z Discordu (${esc(me.discord_name || me.username)})</small></label>
+        <div class="fld"><span>Hlavní role <b class="req">*</b></span>${pick('main', main, false)}</div>
+        <div class="fld"><span>Vedlejší role <small class="faint">nepovinné</small></span>${pick('secondary', secondary, true)}</div>
+        <div class="btn-row end"><button type="button" class="btn ghost" data-cancel>Zrušit</button><button class="btn" type="submit">Uložit</button></div>
+      </form></div>`;
+      const form = root.querySelector('#edit-form');
+      root.querySelector('[data-backdrop]').addEventListener('click', (e) => { if (e.target.hasAttribute('data-backdrop')) close(); });
+      root.querySelectorAll('[data-cancel]').forEach((b) => { b.onclick = close; });
+      root.querySelectorAll('.role-pick').forEach((g) => g.querySelectorAll('.rp').forEach((b) => {
+        b.onclick = () => {
+          const val = b.dataset.role || null;
+          if (g.dataset.field === 'main') { main = val; if (secondary === main) secondary = null; } else secondary = val;
+          draw(form.nickname.value);
+        };
+      }));
+      form.onsubmit = async (e) => {
+        e.preventDefault();
+        if (!main) { toast('Vyber hlavní roli', 'error'); return; }
+        try {
+          await api('/api/me/profile', { method: 'POST', body: { nickname: form.nickname.value, mainRole: main, secondaryRole: secondary } });
+          toast('Profil uložen', 'success');
+          close();
+          await refreshMe();
+          if (route().name === 'profile') viewProfile(profileId);
+        } catch (err) { toast(err.message, 'error'); }
+      };
+      form.nickname.focus();
+    };
+    draw(me.name_custom ? me.username : '');
   }
 
   // ─────────── SCOUTING ───────────

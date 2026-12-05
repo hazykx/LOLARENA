@@ -63,6 +63,9 @@ function broadcastQueue() { io?.emit('queue_state', queueSnapshot()); }
 function joinQueue(userId, role) {
   if (!ROLES.includes(role)) throw new Error('Neplatná role.');
   if (!hasMainAccount(userId)) throw new Error('Nejdřív si v profilu přidej hlavní EUNE účet.');
+  if (!db.prepare('SELECT main_role FROM users WHERE id = ?').get(userId)?.main_role) {
+    throw new Error('Nejdřív si v profilu vyplň hlavní roli.');
+  }
   const st = userState.get(userId);
   if (st) throw new Error(st.type === 'ready' ? 'Právě probíhá potvrzení hry.' : 'Právě jsi v draftu.');
   if (activeMatchId(userId)) throw new Error('Máš rozehraný zápas – nejdřív musí být potvrzen jeho výsledek.');

@@ -405,6 +405,35 @@ a.mp:hover { background: var(--hover); }
 .opgg-acc .ic { width: 12px; height: 12px; color: var(--faint); flex-shrink: 0; }
 .opgg-acc:hover, .opgg-acc:hover .faint, .opgg-acc:hover .ic { color: var(--accent); }
 
+/* ── úprava profilu ── */
+.pname { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.pname .btn .ic { width: 15px; height: 15px; }
+.proles { display: flex; align-items: center; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+.prole { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px 0 6px; border-radius: 999px; background: var(--nav);
+  border: 1px solid var(--line); font-size: 12px; font-weight: 600; color: var(--text); }
+.prole .ri { width: 16px; height: 16px; color: var(--accent); }
+.prole.sec { color: var(--muted); }
+.prole.sec .ri { color: var(--muted); }
+button.prole.missing { border-color: rgba(240, 199, 94, .5); color: var(--warn); cursor: pointer; padding-left: 10px; font-family: inherit; }
+.proles .small { margin-left: 4px; }
+.edit-box { width: 500px; max-width: 92vw; }
+.edit-box .card-head { margin-bottom: 4px; }
+.fld { display: block; margin-top: 18px; }
+.fld > span { display: block; margin-bottom: 8px; font-size: 13px; font-weight: 600; }
+.fld .input { width: 100%; }
+.fld .hint { display: block; margin-top: 6px; }
+.req { color: var(--red); }
+.role-pick { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.role-pick.with-none { grid-template-columns: repeat(6, 1fr); }
+.rp { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 2px; border-radius: 12px; border: 1px solid var(--line);
+  background: var(--bg); color: var(--muted); font: 600 12px 'Onest', sans-serif; cursor: pointer; transition: border-color .15s, background .15s; }
+.rp .ri, .rp .ic { width: 24px; height: 24px; color: var(--muted); }
+.rp:hover { border-color: var(--accent); }
+.rp.on { border-color: var(--accent); background: var(--hover); color: var(--text); }
+.rp.on .ri, .rp.on .ic { color: var(--accent); }
+.rp:disabled { opacity: .3; cursor: not-allowed; border-color: var(--line); }
+.btn-row.end { justify-content: flex-end; margin-top: 24px; }
+
 /* ── scouting ── */
 .sc-overlay { display: block; overflow-y: auto; padding: 32px 16px; z-index: 90; }
 .sc-panel { width: 1240px; max-width: 100%; min-width: 0; margin: 0 auto; padding: 18px; border-radius: 24px; background: var(--bg); border: 1px solid var(--line); box-shadow: 0 30px 90px rgba(0, 0, 0, .6); }
@@ -488,6 +517,8 @@ button.opgg { border: 0; background: none; cursor: pointer; font-family: inherit
   .hero h1 { font-size: 44px; }
   .lobby { grid-template-columns: 1fr; }
   .admin-grid { grid-template-columns: 1fr; }
+  .role-pick.with-none { grid-template-columns: repeat(3, 1fr); }
+  .role-pick { grid-template-columns: repeat(3, 1fr); }
   .sc-overlay { padding: 12px 8px; }
   .sc-panel { padding: 12px; border-radius: 18px; }
   .sc-head { gap: 10px; }

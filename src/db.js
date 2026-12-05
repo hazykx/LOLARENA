@@ -91,6 +91,11 @@ const addColumn = (table, column, type) => {
 };
 addColumn('lol_accounts', 'rank_json', 'TEXT');          // { solo, flex } z Riot API
 addColumn('lol_accounts', 'rank_updated_at', 'INTEGER');
+addColumn('users', 'discord_name', 'TEXT');                 // jméno z Discordu (username = zobrazované jméno)
+addColumn('users', 'name_custom', 'INTEGER NOT NULL DEFAULT 0'); // 1 = hráč si nastavil vlastní přezdívku
+addColumn('users', 'main_role', 'TEXT');                    // informativní, povinná pro frontu
+addColumn('users', 'secondary_role', 'TEXT');
+db.exec('UPDATE users SET discord_name = username WHERE discord_name IS NULL');
 
 db.getSetting = (key) => db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value ?? null;
 db.setSetting = (key, value) => db.prepare(

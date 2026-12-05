@@ -63,10 +63,12 @@ const getAccounts = (uid) => db.prepare(
   'SELECT id, game_name, tag_line, region, is_main, puuid IS NOT NULL AS verified, rank_json FROM lol_accounts WHERE user_id = ? ORDER BY is_main DESC, id',
 ).all(uid).map(({ rank_json: rj, ...a }) => ({ ...a, rank: ranks.parse(rj) }));
 
+// Jméno z Discordu se při přihlášení aktualizuje; vlastní přezdívku hráče nepřepisuje.
 function upsertUser(id, username, avatar) {
-  db.prepare(`INSERT INTO users (id, username, avatar, created_at) VALUES (?, ?, ?, ?)
-    ON CONFLICT(id) DO UPDATE SET username = excluded.username, avatar = excluded.avatar`)
-    .run(id, username, avatar, Date.now());
+  db.prepare(`INSERT INTO users (id, username, discord_name, avatar, created_at) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET discord_name = excluded.discord_name, avatar = excluded.avatar,
+      username = CASE WHEN users.name_custom = 1 THEN users.username ELSE excluded.username END`)
+    .run(id, username, username, avatar, Date.now());
 }
 
 function auth(req, res, next) {
@@ -75,16 +77,21 @@ function auth(req, res, next) {
   req.user = u;
   next();
 }
+// Chyby typu Error (nebo se status) jsou zprávy pro uživatele; ostatní (TypeError, SqliteError…) jsou chyby v kódu
+function fail(res, e) {
+  const userError = e.status || e.name === 'Error';
+  if (!userError) console.error(e);
+  if (res.headersSent) return;
+  res.status(e.status || (userError ? 400 : 500)).json({ error: userError ? e.message : 'Chyba serveru.' });
+}
 const wrap = (fn) => (req, res) => {
   try {
     const out = fn(req, res);
     if (out && typeof out.then === 'function') {
-      out.then((v) => !res.headersSent && res.json(v ?? { ok: true }))
-        .catch((e) => res.status(e.status || 400).json({ error: e.message }));
+      out.then((v) => !res.headersSent && res.json(v ?? { ok: true })).catch((e) => fail(res, e));
     } else if (!res.headersSent) res.json(out ?? { ok: true });
   } catch (e) {
-    if (!e.status) console.error(e);
-    res.status(e.status || 400).json({ error: e.message });
+    fail(res, e);
   }
 };
 
@@ -137,6 +144,8 @@ if (config.devLogin) {
     if (name.length < 2) return res.status(400).send('Zadej ?name=');
     const id = `dev-${name.toLowerCase()}`;
     upsertUser(id, name, null);
+    const devRole = config.roles.includes(String(req.query.role).toUpperCase()) ? String(req.query.role).toUpperCase() : 'MID';
+    db.prepare('UPDATE users SET main_role = COALESCE(main_role, ?) WHERE id = ?').run(req.query.role === 'none' ? null : devRole, id);
     if (!db.prepare('SELECT 1 FROM lol_accounts WHERE user_id = ?').get(id)) {
       db.prepare(`INSERT INTO lol_accounts (user_id, game_name, tag_line, region, is_main, created_at)
         VALUES (?, ?, 'DEV', 'EUNE', 1, ?)`).run(id, name, Date.now());
@@ -159,6 +168,33 @@ app.get('/api/me', (req, res) => {
   if (!u) return res.json({ user: null });
   res.json({ user: { ...u, isAdmin: isAdmin(u.id) }, accounts: getAccounts(u.id), status: game.getUserStatus(u.id) });
 });
+
+// Úprava profilu: přezdívka (prázdná = jméno z Discordu), hlavní role (povinná) a vedlejší role
+app.post('/api/me/profile', auth, wrap((req) => {
+  const b = req.body || {};
+  const nickname = String(b.nickname ?? '').trim().replace(/\s+/g, ' ');
+  const main = String(b.mainRole || '').toUpperCase();
+  const secondary = b.secondaryRole ? String(b.secondaryRole).toUpperCase() : null;
+  if (!config.roles.includes(main)) throw new Error('Vyber hlavní roli.');
+  if (secondary && !config.roles.includes(secondary)) throw new Error('Neplatná vedlejší role.');
+  if (secondary === main) throw new Error('Vedlejší role musí být jiná než hlavní.');
+
+  let username = req.user.discord_name || req.user.username;
+  let custom = 0;
+  if (nickname && nickname !== req.user.discord_name) {
+    if (!/^[\p{L}\p{N} _.\-]{2,20}$/u.test(nickname)) throw new Error('Přezdívka musí mít 2–20 znaků (písmena, číslice, mezera, _ . -).');
+    // ani přezdívka, ani Discord jméno jiného hráče (aby se nikdo nevydával za někoho jiného)
+    const taken = db.prepare('SELECT 1 FROM users WHERE (lower(username) = lower(?) OR lower(discord_name) = lower(?)) AND id != ?')
+      .get(nickname, nickname, req.user.id);
+    if (taken) throw new Error('Tuhle přezdívku už má jiný hráč.');
+    username = nickname;
+    custom = 1;
+  }
+  db.prepare('UPDATE users SET username = ?, name_custom = ?, main_role = ?, secondary_role = ? WHERE id = ?')
+    .run(username, custom, main, secondary, req.user.id);
+  game.broadcastQueue();   // nové jméno hned ve frontě
+  return { user: getUser(req.user.id) };
+}));
 
 app.post('/api/me/accounts', auth, wrap(async (req) => {
   let { gameName, tagLine, region } = req.body || {};
@@ -230,7 +266,8 @@ app.get('/api/users/:id', wrap(async (req) => {
   const rank = db.prepare('SELECT COUNT(*) + 1 r FROM users WHERE elo > ? AND wins + losses > 0').get(u.elo).r;
   const isMe = req.session.userId === u.id;
   return {
-    user: { id: u.id, username: u.username, avatar: u.avatar, elo: u.elo, wins: u.wins, losses: u.losses, created_at: u.created_at },
+    user: { id: u.id, username: u.username, avatar: u.avatar, elo: u.elo, wins: u.wins, losses: u.losses, created_at: u.created_at,
+      main_role: u.main_role, secondary_role: u.secondary_role },
     rank: u.wins + u.losses > 0 ? rank : null,
     accounts: getAccounts(u.id), stats, agg: statsLib.playerStats(u.id), roles, champions, history, isMe,
   };

@@ -6,10 +6,10 @@ const bot = require('./bot');
 
 const userErr = (msg) => Object.assign(new Error(msg), { status: 400 });
 
-function ensureBot(n) {
+function ensureBot(n, role) {
   const id = `bot-${n}`;
-  db.prepare(`INSERT INTO users (id, username, avatar, created_at) VALUES (?, ?, NULL, ?)
-    ON CONFLICT(id) DO NOTHING`).run(id, `Bot ${n}`, Date.now());
+  db.prepare(`INSERT INTO users (id, username, discord_name, avatar, created_at, main_role) VALUES (?, ?, ?, NULL, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET main_role = excluded.main_role`).run(id, `Bot ${n}`, `Bot ${n}`, Date.now(), role);
   if (!db.prepare('SELECT 1 FROM lol_accounts WHERE user_id = ?').get(id)) {
     db.prepare(`INSERT INTO lol_accounts (user_id, game_name, tag_line, region, is_main, created_at)
       VALUES (?, ?, 'BOT', 'EUNE', 1, ?)`).run(id, `TestBot${n}`, Date.now());
@@ -32,7 +32,7 @@ function fillQueue(adminId) {
     let have = entries.filter((e) => e.role === role).length;
     while (have < 2) {
       while (!isFree(`bot-${n}`)) n++;
-      game.joinQueue(ensureBot(n), role);
+      game.joinQueue(ensureBot(n, role), role);
       have++; added++; n++;
     }
   }
