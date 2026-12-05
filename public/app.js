@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const ROLE_LABEL = { TOP: 'Top', JUNGLE: 'Jungle', MID: 'Mid', ADC: 'ADC', SUPPORT: 'Support' };
+  const ROLE_LABEL = { TOP: 'Top', JUNGLE: 'Jungle', MID: 'Mid', ADC: 'ADC', SUPPORT: 'Support', FILL: 'Fill' };
   const STATUS = {
     in_progress: ['Probíhá', 'run'], awaiting_confirm: ['Čeká na potvrzení', 'warn'],
     disputed: ['Rozporováno', 'bad'], finished: ['Dohráno', 'ok'], cancelled: ['Zrušeno', 'off'],
@@ -12,7 +12,9 @@
   // Ikony rolí z CommunityDragonu (přes /cdn s cache), barví se přes CSS masku
   const POSITION = { TOP: 'top', JUNGLE: 'jungle', MID: 'middle', ADC: 'bottom', SUPPORT: 'utility' };
   const RIOT_POSITION = { TOP: 'TOP', JUNGLE: 'JUNGLE', MIDDLE: 'MID', BOTTOM: 'ADC', UTILITY: 'SUPPORT' };
-  const roleIcon = (r, cls = '') => `<span class="ri ${cls}" role="img" title="${ROLE_LABEL[r] || r}" aria-label="${ROLE_LABEL[r] || r}" style="--icon:url(/cdn/position/${POSITION[r] || 'top'}.svg)"></span>`;
+  const roleSrc = (r) => (r === 'FILL' ? '/cdn/position/fill.png' : `/cdn/position/${POSITION[r] || 'top'}.svg`);
+  const roleIcon = (r, cls = '') => `<span class="ri ${cls}" role="img" title="${ROLE_LABEL[r] || r}" aria-label="${ROLE_LABEL[r] || r}" style="--icon:url(${roleSrc(r)})"></span>`;
+  const fillTag = () => '<span class="fill-tag" title="Přes FILL">Fill</span>';
   const IC = {
     crown: svg('<path d="M4.5 17.5h15M5.5 14.5 4.5 7.5l5 3.5L12 5.5l2.5 5.5 5-3.5-1 7z"/>'),
     copy: svg('<rect x="8.5" y="8.5" width="11" height="11" rx="2.5"/><path d="M15.5 8.5V6.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/>'),
@@ -27,7 +29,15 @@
     edit: svg('<path d="M14.5 5.5l4 4M4.5 19.5l1-4.5L15.5 5a1.4 1.4 0 0 1 2 0l1.5 1.5a1.4 1.4 0 0 1 0 2L9 18.5z"/>'),
     scout: svg('<circle cx="10.5" cy="10.5" r="5.5"/><path d="M15 15l4.5 4.5"/>'),
     ext: svg('<path d="M14 5h5v5M19 5l-8 8M17 14v4a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 5 18V8.5A1.5 1.5 0 0 1 6.5 7H10"/>'),
+    cast: svg('<circle cx="12" cy="12" r="2"/><path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8"/>'),
   };
+
+  // ─────────── streamy ───────────
+  // Odkaz na živý stream (v lobby a v draftu)
+  const liveLink = (st, label = 'Živě') => (st
+    ? `<a class="live-link ${st.platform}" href="${esc(st.url)}" target="_blank" rel="noopener" title="${esc(`${st.name}: ${st.title || st.displayName}`)}"><i class="rec"></i>${esc(label)}</a>`
+    : '');
+  const viewers = (n) => (n == null ? '' : n >= 1000 ? `${fmtNum(n / 1000)} tis.` : String(n));
 
   // Championi: alias z replaye (např. MonkeyKing) → { id, name } z CommunityDragonu
   const normChamp = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -240,13 +250,26 @@
     if (!rolesEl || !S.queue || !S.config) return;
     const q = S.queue;
     const roles = S.config.roles;
-    const by = Object.fromEntries(roles.map((r) => [r, q.entries.filter((e) => e.role === r)]));
+    // slot = role, na kterou by hráč teď šel (FILL doplňuje chybějící role); bez slotu čeká
+    const order = (e) => (e.role === 'FILL' ? 1 : 0);
+    const by = Object.fromEntries(roles.map((r) => [r, q.entries.filter((e) => e.slot === r).sort((a, b) => order(a) - order(b))]));
+    const waitBy = Object.fromEntries(roles.map((r) => [r, q.entries.filter((e) => e.role === r && !e.slot)]));
+    const fills = q.entries.filter((e) => e.role === 'FILL');
+    const fillWait = fills.filter((e) => !e.slot);
     const mine = myQueueEntry();
     const interactive = !!S.me;
     const hasMain = S.accounts.some((a) => a.is_main);
     const busy = S.status?.draft || S.status?.readyCheck || S.status?.activeMatch;
-    const filled = roles.reduce((s, r) => s + Math.min(2, by[r].length), 0);
+    const filled = q.entries.filter((e) => e.slot).length;
     const seenNow = new Set();
+    const joinBtn = (r) => {
+      if (!interactive) return '';
+      if (mine?.role === r) return '<button class="btn ghost" data-leave>Zrušit</button>';
+      return `<button class="btn" data-join="${r}" ${!hasMain || !S.me.main_role || busy ? 'disabled' : ''}>${mine ? 'Přepnout' : 'Hrát'}</button>`;
+    };
+    const waitList = (list, hint) => (list.length
+      ? `<div class="wait" title="${hint}">${list.slice(0, 5).map((e) => avatar(e.user, 22)).join('')}<span>+${list.length}</span></div>`
+      : '<div class="wait"></div>');
 
     $('#meter').innerHTML = `${Array.from({ length: 10 }, (_, i) => `<i class="${i < filled ? 'on' : ''}"></i>`).join('')}<b>${filled}/10</b>`;
     const note = $('#note');
@@ -259,29 +282,24 @@
 
     rolesEl.innerHTML = roles.map((r) => {
       const list = by[r];
-      const isMine = mine?.role === r;
+      const isMine = mine?.role === r || (mine?.role === 'FILL' && mine.slot === r);
       const slots = [0, 1].map((i) => {
         const e = list[i];
         if (!e) return `<div class="slot empty" aria-label="Volné místo">${IC.plus}</div>`;
         seenNow.add(e.user.id);
         const pop = S.seen && !S.seen.has(e.user.id) ? ' pop' : '';
         const me = S.me && e.user.id === S.me.id ? ' me' : '';
-        return `<a class="slot${pop}${me}" href="${profileHref(e.user.id)}">${avatar(e.user, 28)}<span class="nm">${esc(e.user.username)}</span><span class="elo">${e.user.elo}</span></a>`;
+        return `<a class="slot${pop}${me}" href="${profileHref(e.user.id)}">${avatar(e.user, 28)}<span class="nm">${esc(e.user.username)}</span>${e.role === 'FILL' ? fillTag() : ''}<span class="elo">${e.user.elo}</span></a>`;
       }).join('');
-      const waiting = list.slice(2);
-      const wait = waiting.length
-        ? `<div class="wait" title="Čekají na místo">${waiting.slice(0, 5).map((e) => avatar(e.user, 22)).join('')}<span>+${waiting.length}</span></div>`
-        : '<div class="wait"></div>';
-      let btn = '';
-      if (interactive) {
-        btn = isMine
-          ? '<button class="btn ghost" data-leave>Zrušit</button>'
-          : `<button class="btn" data-join="${r}" ${!hasMain || !S.me.main_role || busy ? 'disabled' : ''}>${mine ? 'Přepnout' : 'Hrát'}</button>`;
-      }
       return `<div class="role${isMine ? ' mine' : ''}${list.length >= 2 ? ' full' : ''}">
-        <div class="role-top">${roleIcon(r)}<b>${ROLE_LABEL[r]}</b><span class="cnt">${Math.min(2, list.length)}/2</span></div>
-        ${slots}${wait}${btn}</div>`;
-    }).join('');
+        <div class="role-top">${roleIcon(r)}<b>${ROLE_LABEL[r]}</b><span class="cnt">${list.length}/2</span></div>
+        ${slots}${waitList(waitBy[r], 'Čekají na místo')}${joinBtn(r)}</div>`;
+    }).join('') + `
+      <div class="fill-bar${mine?.role === 'FILL' ? ' mine' : ''}">
+        <div class="role-top">${roleIcon('FILL')}<b>Fill</b><span class="muted small">Doplní roli, která chybí</span></div>
+        <span class="cnt">${fills.length ? `${fills.length} ve frontě` : ''}</span>
+        ${waitList(fillWait, 'Čekají, až bude chybět role')}${joinBtn('FILL')}</div>`;
+    for (const e of fillWait) seenNow.add(e.user.id);
     S.seen = seenNow;
 
     rolesEl.querySelectorAll('[data-join]').forEach((b) => { b.onclick = () => emit('queue_join', { role: b.dataset.join }).then(refreshMe); });
@@ -311,8 +329,10 @@
     root.innerHTML = `<div class="overlay"><div class="ready" role="dialog" aria-modal="true" aria-label="Hra nalezena">
       ${roleIcon(rc.role, 'lg')}
       <h2>Hra nalezena</h2>
+      ${rc.fill ? `<p class="muted rc-sub">Hraješ ${ROLE_LABEL[rc.role]} přes FILL</p>` : ''}
       ${ring(rc.deadline, total, 168, 8, 46)}
       <div class="pips" aria-label="Přijalo ${rc.accepted} z ${rc.total}">${Array.from({ length: rc.total }, (_, i) => `<span class="pip ${i < rc.accepted ? 'on' : ''}"></span>`).join('')}</div>
+      ${rc.note ? `<p class="rc-note">${esc(rc.note)}</p>` : ''}
       ${rc.you ? '<p class="muted">Čekáme na ostatní</p>'
         : '<div class="actions"><button class="btn lg" id="rc-accept">Přijmout</button><button class="btn bare" id="rc-decline">Odmítnout</button></div>'}
     </div></div>`;
@@ -374,7 +394,7 @@
       const c = d.captains[t];
       return `<div class="cap ${pos}${!done && d.actor === t ? ' turn' : ''}">${avatar(c, 46)}
         <div style="min-width:0"><span class="nm">${esc(c.username)}</span>
-        <div class="tags">${d.side[t] ? sideChip(d.side[t]) : ''}${d.firstPicker === t ? '<span class="chip-s">1. pick</span>' : ''}</div></div></div>`;
+        <div class="tags">${d.side[t] ? sideChip(d.side[t]) : ''}${d.firstPicker === t ? '<span class="chip-s">1. pick</span>' : ''}${liveLink(d.live?.[c.id])}</div></div></div>`;
     };
 
     let phase;
@@ -391,9 +411,11 @@
     }
 
     const slot = (p, t, pos) => (p
-      ? `<div class="dslot ${pos}" style="${sideVar(t)}">${avatar(p.user, 30)}<span class="nm">${esc(p.user.username)}</span>${p.captain ? `<span class="crown" title="Kapitán">${IC.crown}</span>` : ''}</div>`
+      ? `<div class="dslot ${pos}" style="${sideVar(t)}">${avatar(p.user, 30)}<span class="nm">${esc(p.user.username)}</span>${p.captain ? `<span class="crown" title="Kapitán">${IC.crown}</span>` : ''}${p.fill ? fillTag() : ''}${p.captain ? '' : liveLink(d.live?.[p.userId])}</div>`
       : `<div class="dslot ${pos} empty" style="${sideVar(t)}"></div>`);
-    const cand = (u) => `<button class="cand${canPick ? ' can' : ''}" ${canPick ? `data-pick="${esc(u.id)}"` : 'disabled'}>${avatar(u, 24)}<span class="nm">${esc(u.username)}</span><span class="elo">${u.elo}</span></button>`;
+    // jméno nahoře, pod ním elo (+ FILL), vpravo tečka, když hráč streamuje
+    const cand = (u) => `<button class="cand${canPick ? ' can' : ''}" ${canPick ? `data-pick="${esc(u.id)}"` : 'disabled'}>${avatar(u, 24)}
+      <span class="cn"><span class="nm">${esc(u.username)}</span><small>${u.elo}${u.fill ? ' <b>Fill</b>' : ''}</small></span>${d.live?.[u.id] ? '<i class="rec" title="Streamuje"></i>' : ''}</button>`;
     const rows = S.config.roles.map((r) => {
       const a = d.teams.A.find((p) => p.role === r);
       const b = d.teams.B.find((p) => p.role === r);
@@ -466,7 +488,7 @@
       const meta = hasStats ? `${esc(champName(s.champion))} <span class="faint">${s.kills}/${s.deaths}/${s.assists}</span>` : esc(p.riot_id || '');
       const end = done && p.elo_after != null ? `<span class="end">${delta(p.elo_after - p.elo_before)}</span>` : `<span class="end plain">${p.current_elo}</span>`;
       return `<a class="mp ${pos}" href="${profileHref(p.user_id)}">${hasStats && s.champion ? champIcon(s.champion, 40) : avatar(u, 38)}
-        <div class="who"><div class="nm">${esc(p.username)}${p.is_captain ? `<span class="crown" title="Kapitán">${IC.crown}</span>` : ''}</div><div class="meta">${meta}</div></div>${end}</a>`;
+        <div class="who"><div class="nm">${esc(p.username)}${p.is_captain ? `<span class="crown" title="Kapitán">${IC.crown}</span>` : ''}${p.is_fill ? fillTag() : ''}${p.stream ? `<i class="rec" title="Streamuje na ${esc(p.stream.name)}"></i>` : ''}</div><div class="meta">${meta}</div></div>${end}</a>`;
     };
     const rows = S.config.roles.map((r) => `<div class="mrow">${mp(players.find((p) => p.team === 'BLUE' && p.role === r), 'left')}
       <div class="mid">${roleIcon(r)}</div>${mp(players.find((p) => p.team === 'RED' && p.role === r), 'right')}</div>`).join('');
@@ -535,6 +557,12 @@
           <span class="hint">Lobby zakládá kapitán Blue týmu.</span></div>`;
     }
 
+    // Kdo z hráčů právě streamuje (jen během hry)
+    const live = players.filter((p) => p.stream);
+    const streamsRow = live.length ? `<div class="streams" aria-label="Živé streamy"><span class="lbl">${IC.cast}Živě</span>
+      ${live.map((p) => `<a class="stream ${p.stream.platform}" href="${esc(p.stream.url)}" target="_blank" rel="noopener" title="${esc(p.stream.title || '')}">
+        <i class="rec"></i><span class="nm">${esc(p.username)}</span><span class="pf">${esc(p.stream.name)}</span>${p.stream.viewers != null ? `<span class="vw">${viewers(p.stream.viewers)}</span>` : ''}${IC.ext}</a>`).join('')}</div>` : '';
+
     let status = '';
     if (m.status === 'awaiting_confirm' && pending) {
       const loser = players.find((p) => p.user_id === m.loserCaptain)?.username || 'kapitána soupeře';
@@ -561,6 +589,7 @@
       <div class="mhead"><h1>Zápas #${m.id}</h1>${statusChip(m.status)}<span class="faint small">${meta}</span><span class="sp"></span>
         ${v.isAdmin && !['finished', 'cancelled'].includes(m.status) ? '<button class="btn danger sm" id="cancel">Zrušit zápas</button>' : ''}</div>
       ${lobby}
+      ${streamsRow}
       <div class="stack">
         ${status}
         ${testRofl}
@@ -635,6 +664,19 @@
         <span class="kda">${h.kills != null ? `${h.kills}/${h.deaths}/${h.assists}` : ''}</span><span class="end">${end}</span></a>`;
     }).join('');
 
+    const streamChips = (d.streams || []).map((x) => `<a class="pstream ${x.platform}${x.live ? ' on' : ''}" href="${esc(x.url)}" target="_blank" rel="noopener"
+        title="${esc(x.live ? `${x.name} – živě: ${x.live.title}` : `${x.name}: ${x.displayName}`)}">${x.live ? '<i class="rec"></i>' : IC.cast}<span>${esc(x.displayName)}</span><small>${x.live ? 'Živě' : x.name}</small></a>`).join('');
+    const enabledStreams = Object.entries(S.config.streams || {}).filter(([, on]) => on).map(([p]) => p);
+    const PF = { twitch: 'Twitch', kick: 'Kick' };
+    const streamCard = d.isMe && enabledStreams.length ? `<div class="card"><div class="card-head"><h2>Streamy</h2></div>
+      ${enabledStreams.map((p) => {
+        const x = (d.streams || []).find((y) => y.platform === p);
+        return `<div class="srow stream-row ${p}"><span class="pf-dot"></span><span>${PF[p]}</span>
+          ${x ? `<a class="v nm" href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.displayName)}</a><button class="btn bare icon sm" data-unlink="${p}" title="Odpojit" aria-label="Odpojit ${PF[p]}">${IC.x}</button>`
+            : `<a class="btn sm ghost v" href="/auth/${p}">Propojit</a>`}</div>`;
+      }).join('')}
+      <p class="hint">Když budeš během inhousu vysílat, ostatní uvidí v lobby odkaz na stream.</p></div>` : '';
+
     const pct = (w, g) => Math.round((w / g) * 100);
     const roles = d.roles.map((r) => `<div class="srow">${roleIcon(r.role)}<span>${ROLE_LABEL[r.role]}</span>
       <span class="v">${r.games}×</span><span class="wrbar"><i style="width:${pct(r.wins, r.games)}%"></i></span><span class="v" style="margin-left:0;width:36px;text-align:right">${pct(r.wins, r.games)} %</span></div>`).join('');
@@ -646,6 +688,7 @@
         <div style="min-width:0"><div class="pname"><h1>${esc(u.username)}</h1>${d.isMe ? `<button class="btn ghost sm" id="edit-profile">${IC.edit}Upravit profil</button>` : ''}</div>
           <div class="proles">${u.main_role ? `<span class="prole" title="Hlavní role">${roleIcon(u.main_role)}${ROLE_LABEL[u.main_role]}</span>` : d.isMe ? '<button class="prole missing" data-edit>Vyplň hlavní roli</button>' : ''}
             ${u.secondary_role ? `<span class="prole sec" title="Vedlejší role">${roleIcon(u.secondary_role)}${ROLE_LABEL[u.secondary_role]}</span>` : ''}
+            ${streamChips}
             <span class="muted small">${d.rank ? `${d.rank}. místo v žebříčku` : 'Zatím bez zápasu'}</span></div></div>
         <div class="phead-right">${rankBlock(d.accounts.find((x) => x.is_main) || d.accounts[0])}<div class="pelo"><b>${u.elo}</b><span>elo</span></div></div></div>
       <div class="strip">
@@ -669,6 +712,7 @@
               <button class="btn icon" aria-label="Přidat účet">${IC.plus}</button></form>` : ''}
             ${d.isMe && !d.accounts.some((a) => a.is_main) ? '<p class="hint">Hlavní účet musí být EUNE.</p>' : ''}
           </div>
+          ${streamCard}
           ${roles ? `<div class="card"><div class="card-head"><h2>Role</h2></div>${roles}</div>` : ''}
           ${champs ? `<div class="card"><div class="card-head"><h2>Championi</h2></div>${champs}</div>` : ''}
         </div>
@@ -688,6 +732,10 @@
     app.querySelectorAll('[data-del]').forEach((b) => { b.onclick = async () => {
       if (!confirm('Odebrat účet?')) return;
       try { await api(`/api/me/accounts/${b.dataset.del}`, { method: 'DELETE' }); reload(); } catch (err) { toast(err.message, 'error'); }
+    }; });
+    app.querySelectorAll('[data-unlink]').forEach((b) => { b.onclick = async () => {
+      if (!confirm(`Odpojit ${PF[b.dataset.unlink]}?`)) return;
+      try { await api(`/api/me/streams/${b.dataset.unlink}`, { method: 'DELETE' }); toast(`${PF[b.dataset.unlink]} odpojen`, 'success'); viewProfile(id); } catch (err) { toast(err.message, 'error'); }
     }; });
     app.querySelectorAll('[data-main]').forEach((b) => { b.onclick = async () => {
       try { await api(`/api/me/accounts/${b.dataset.main}/main`, { method: 'POST' }); reload(); } catch (err) { toast(err.message, 'error'); }
@@ -1051,7 +1099,11 @@
     S.config = await api('/api/config');
     await refreshMe();
     await Promise.race([champs, new Promise((r) => setTimeout(r, 2500))]);
-    if (new URLSearchParams(location.search).get('error') === 'oauth') toast('Přihlášení přes Discord se nezdařilo', 'error');
+    const qs = new URLSearchParams(location.search);
+    if (qs.get('error') === 'oauth') toast('Přihlášení přes Discord se nezdařilo', 'error');
+    if (qs.get('linked')) toast(`${{ twitch: 'Twitch', kick: 'Kick' }[qs.get('linked')] || 'Stream'} propojen`, 'success');
+    if (qs.get('link_error')) toast(qs.get('link_error'), 'error');
+    if (qs.has('linked') || qs.has('link_error')) history.replaceState(null, '', `/${location.hash}`);
     if (S.status?.draft && route().name === 'home') location.hash = `#/draft/${S.status.draft}`;
     render();
   })();

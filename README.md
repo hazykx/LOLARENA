@@ -4,8 +4,10 @@ Node.js aplikace (Express + Socket.IO + SQLite + discord.js). Web i bot běží 
 
 ## Co umí
 - **Přihlášení přes Discord** (OAuth2, scope `identify`)
-- **Fronta** – hráč si vybere roli, ve frontě může být neomezeně lidí. Hraje vždy prvních 2 hráčů z každé role (podle času připojení), ostatní čekají.
-- **ACCEPT** – po nalezení 10 hráčů má každý 60 s na přijetí. Kdo odmítne / nestihne, vypadne z fronty; ostatní se vrací na své původní místo.
+- **Fronta** – hráč si vybere roli nebo **FILL**, ve frontě může být neomezeně lidí. Hraje vždy prvních 2 hráčů z každé role (podle času připojení),
+  chybějící místa doplní hráči s FILL (také podle času připojení), ostatní čekají.
+- **ACCEPT** – po nalezení 10 hráčů má každý 60 s na přijetí. Kdo odmítne / nestihne, vypadne z fronty a jeho místo hned dostane další v pořadí
+  (stejná role, jinak FILL) s novými 60 s; ostatním přijetí zůstává. Když náhrada není, všichni se vrací na své původní místo.
 - **Draft** – náhodně se vybere role kapitánů (oba kapitáni jsou z ní), los určí, kdo začíná.
   - Kapitán 1 volí **A) první výběr hráče** (→ kapitán 2 volí stranu) nebo **B) stranu** (→ kapitán 2 vybírá prvního hráče).
   - 4 kola na přeskáčku: kapitán vybere hráče z role, druhý hráč téže role automaticky připadne soupeři.
@@ -16,6 +18,8 @@ Node.js aplikace (Express + Socket.IO + SQLite + discord.js). Web i bot běží 
 - **Profil** – 1–3 LoL účty, hlavní musí být EUNE; rank z Riot API, statistiky, role, championi, historie.
 - **Scouting** – u zápasu panel s 5 hráči týmu: rank, ranked winrate, top 5 soloq championů v sezóně (Match-v5,
   ukládá se postupně na pozadí kvůli limitům klíče) a top 5 inhouse championů na roli, kterou hráč v zápase hraje.
+- **Streamy** – hráč si v profilu propojí Twitch a/nebo Kick (OAuth, ověří se, že kanál je jeho). Když během draftu nebo zápasu vysílá,
+  v lobby se ukáže „Živě“ s odkazem na stream; na profilu je odkaz na kanál.
 - **Žebříček** a **seznam zápasů**.
 
 ## Nastavení Discordu
@@ -73,12 +77,18 @@ Aplikace nepotřebuje žádný konfigurační soubor – Railway pozná Node.js 
    | `DISCORD_GUILD_ID` | pro voice roomky | ID serveru |
    | `ADMIN_DISCORD_IDS` | doporučeno | tvoje Discord ID (víc oddělit čárkou) |
    | `RIOT_API_KEY` | pro ranky v profilu | osobní klíč z developer.riotgames.com |
+   | `TWITCH_CLIENT_ID`, `TWITCH_CLIENT_SECRET` | pro Twitch | aplikace z dev.twitch.tv/console |
+   | `KICK_CLIENT_ID`, `KICK_CLIENT_SECRET` | pro Kick | aplikace z kick.com/settings/developer |
    | `DISCORD_VOICE_CATEGORY_ID`, `DISCORD_ANNOUNCE_CHANNEL_ID` | ne | viz `.env.example` |
 
    `BASE_URL`, `PORT`, `SESSION_SECRET` a `DB_FILE` **nevyplňuj**. `DEV_LOGIN` na produkci nezapínej.
 5. **Discord redirect** – v Developer Portalu → OAuth2 → Redirects přidej
    `https://<tvoje-domena>.up.railway.app/auth/discord/callback`.
-6. (doporučeno) *Settings → Deploy → Healthcheck Path* = `/health`. Počet replik nech na **1**.
+6. **Streamy (volitelné)** – Twitch: dev.twitch.tv/console → *Register Your Application*, OAuth Redirect URL
+   `https://<tvoje-domena>.up.railway.app/auth/twitch/callback`, kategorie *Website Integration*, typ klienta *Confidential*.
+   Kick: kick.com/settings/developer → *Create App*, Redirect URL `https://<tvoje-domena>.up.railway.app/auth/kick/callback`,
+   scopes *Read user information* a *Read channel information*. Bez těchto proměnných se propojení streamů na webu neukazuje.
+7. (doporučeno) *Settings → Deploy → Healthcheck Path* = `/health`. Počet replik nech na **1**.
 
 Každý push do `main` spustí nový deploy. Při redeployi se vyprázdní fronta a zruší rozběhnutý draft;
 hráči zůstávají přihlášení a dokončené zápasy i elo zůstávají v databázi.
@@ -102,6 +112,7 @@ src/game.js      fronta, accept, draft, chat
 src/results.js   nahrání ROFL, potvrzení, elo
 src/rofl.js      parser .rofl
 src/bot.js       Discord bot (voice roomky, DM, oznámení)
+src/streams.js   Twitch/Kick propojení a kontrola, kdo vysílá
 src/db.js        SQLite schéma
 src/session-store.js  přihlášení uložená v SQLite
 public/          frontend (HTML/CSS/JS bez buildu)

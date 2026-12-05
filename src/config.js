@@ -28,6 +28,20 @@ module.exports = {
   },
 
   riotApiKey: process.env.RIOT_API_KEY || '',
+
+  // Streamy: aplikace z dev.twitch.tv/console a kick.com/settings/developer
+  twitch: {
+    clientId: process.env.TWITCH_CLIENT_ID || '',
+    clientSecret: process.env.TWITCH_CLIENT_SECRET || '',
+    authBase: process.env.TWITCH_AUTH_BASE || 'https://id.twitch.tv',
+    apiBase: process.env.TWITCH_API_BASE || 'https://api.twitch.tv',
+  },
+  kick: {
+    clientId: process.env.KICK_CLIENT_ID || '',
+    clientSecret: process.env.KICK_CLIENT_SECRET || '',
+    authBase: process.env.KICK_AUTH_BASE || 'https://id.kick.com',
+    apiBase: process.env.KICK_API_BASE || 'https://api.kick.com',
+  },
   admins: list(process.env.ADMIN_DISCORD_IDS),
   devLogin: process.env.DEV_LOGIN === 'true',
 

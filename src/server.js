@@ -20,6 +20,7 @@ const cdragon = require('./cdragon');
 const statsLib = require('./stats');
 const ranks = require('./ranks');
 const soloq = require('./soloq');
+const streams = require('./streams');
 
 if (config.onRailway && !config.persistentStorage) {
   console.warn('⚠️  Běžíš na Railway bez volume – databáze se při každém redeployi SMAŽE. Připoj volume (např. /data).');
@@ -157,10 +158,34 @@ if (config.devLogin) {
 
 app.post('/auth/logout', (req, res) => req.session.destroy(() => res.json({ ok: true })));
 
+// Propojení Twitch / Kick (hráč musí být přihlášený; po návratu skončí na svém profilu)
+for (const p of Object.keys(streams.PLATFORMS)) {
+  app.get(`/auth/${p}`, (req, res) => {
+    if (!req.session.userId) return res.redirect('/');
+    try {
+      res.redirect(streams.authorizeUrl(p, req.session));
+    } catch (e) {
+      res.redirect(`/?link_error=${encodeURIComponent(e.message)}#/profile/${encodeURIComponent(req.session.userId)}`);
+    }
+  });
+  app.get(`/auth/${p}/callback`, async (req, res) => {
+    const uid = req.session.userId;
+    if (!uid) return res.redirect('/');
+    const back = `#/profile/${encodeURIComponent(uid)}`;
+    try {
+      await streams.finishLink(p, req.session, req.query, uid);
+      res.redirect(`/?linked=${p}${back}`);
+    } catch (e) {
+      res.redirect(`/?link_error=${encodeURIComponent(e.status ? e.message : 'Propojení se nepovedlo.')}${back}`);
+    }
+  });
+}
+
 // ─────────────── API ───────────────
 app.get('/api/config', (req, res) => res.json({
   roles: config.roles, regions: config.regions, mainRegion: config.mainRegion,
   devLogin: config.devLogin, timers: config.timers, riotApi: !!config.riotApiKey,
+  streams: streams.available(),
 }));
 
 app.get('/api/me', (req, res) => {
@@ -248,10 +273,17 @@ app.post('/api/me/accounts/:id/main', auth, wrap((req) => {
   return { accounts: getAccounts(req.user.id) };
 }));
 
+app.delete('/api/me/streams/:platform', auth, wrap((req) => {
+  if (!streams.PLATFORMS[req.params.platform]) throw new Error('Neznámá platforma.');
+  streams.unlink(req.user.id, req.params.platform);
+  return { streams: streams.linksFor(req.user.id) };
+}));
+
 app.get('/api/users/:id', wrap(async (req) => {
   const u = getUser(req.params.id);
   if (!u) throw Object.assign(new Error('Hráč neexistuje.'), { status: 404 });
-  await ranks.ensureFresh(u.id);   // rank z Riot API (max ~3 s, jinak z cache)
+  // rank z Riot API a stav streamu (obojí max ~3 s, jinak z cache)
+  await Promise.all([ranks.ensureFresh(u.id), streams.ensureFresh([u.id])]);
   const stats = db.prepare(`SELECT COUNT(*) games, SUM(p.win) wins, SUM(p.kills) kills, SUM(p.deaths) deaths,
       SUM(p.assists) assists, AVG(p.cs) cs, AVG(p.damage) damage, AVG(p.vision) vision
     FROM match_players p JOIN matches m ON m.id = p.match_id WHERE p.user_id = ? AND m.status = 'finished'`).get(u.id);
@@ -270,6 +302,7 @@ app.get('/api/users/:id', wrap(async (req) => {
       main_role: u.main_role, secondary_role: u.secondary_role },
     rank: u.wins + u.losses > 0 ? rank : null,
     accounts: getAccounts(u.id), stats, agg: statsLib.playerStats(u.id), roles, champions, history, isMe,
+    streams: streams.linksFor(u.id),
   };
 }));
 
@@ -290,7 +323,7 @@ app.get('/api/matches', wrap(() => ({
   recent: db.prepare(`SELECT * FROM matches WHERE status IN ('finished','cancelled') ORDER BY id DESC LIMIT 30`).all().map(matchSummary),
 })));
 
-app.get('/api/matches/:id', wrap((req) => {
+app.get('/api/matches/:id', wrap(async (req) => {
   const m = db.prepare('SELECT * FROM matches WHERE id = ?').get(req.params.id);
   if (!m) throw Object.assign(new Error('Zápas neexistuje.'), { status: 404 });
   const uid = req.session.userId;
@@ -307,6 +340,10 @@ app.get('/api/matches/:id', wrap((req) => {
   const voice = m.voice_json ? JSON.parse(m.voice_json) : null;
   const live = !['finished', 'cancelled'].includes(m.status);
   const draft = m.draft_json ? JSON.parse(m.draft_json) : null;
+  if (m.status === 'in_progress') {     // v lobby ukážeme, kdo právě streamuje
+    await streams.ensureFresh(players.map((p) => p.user_id), 2000);
+    for (const p of players) p.stream = streams.liveFor(p.user_id);
+  }
 
   return {
     match: {
@@ -434,6 +471,16 @@ server.listen(config.port, () => {
 });
 bot.start().catch((e) => console.error('[bot] start selhal:', e.message));
 soloq.start();
+streams.start({
+  activeUserIds: () => [...game.draftUserIds(), ...db.prepare(`SELECT p.user_id FROM match_players p
+    JOIN matches m ON m.id = p.match_id WHERE m.status = 'in_progress'`).pluck().all()],
+  onChange: (ids) => {
+    game.refreshDrafts(ids);
+    const q = db.prepare(`SELECT DISTINCT p.match_id FROM match_players p JOIN matches m ON m.id = p.match_id
+      WHERE m.status = 'in_progress' AND p.user_id IN (${ids.map(() => '?').join(',')})`);
+    for (const id of q.pluck().all(...ids)) game.emitMatchUpdate(id);
+  },
+});
 
 // Railway při redeployi posílá SIGTERM – zavřeme spojení a databázi čistě
 let stopping = false;
@@ -441,6 +488,7 @@ function shutdown(signal) {
   if (stopping) return;
   stopping = true;
   console.log(`${signal} – vypínám…`);
+  streams.stop();
   io.close();
   server.close();
   bot.stop().finally(() => { db.close(); process.exit(0); });

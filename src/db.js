@@ -81,6 +81,18 @@ CREATE TABLE IF NOT EXISTS sessions (
   expires  INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_sessions_expires ON sessions(expires);
+
+-- propojené streamovací účty (ověřené přes OAuth)
+CREATE TABLE IF NOT EXISTS stream_links (
+  user_id       TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  platform      TEXT NOT NULL,              -- 'twitch' | 'kick'
+  channel_id    TEXT NOT NULL,              -- Twitch user id / Kick broadcaster_user_id
+  login         TEXT NOT NULL,              -- Twitch login / Kick slug (část adresy)
+  display_name  TEXT,
+  linked_at     INTEGER NOT NULL,
+  PRIMARY KEY (user_id, platform)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_stream_channel ON stream_links(platform, channel_id);
 `);
 
 // Migrace: sloupce přidané v novějších verzích
@@ -95,6 +107,7 @@ addColumn('users', 'discord_name', 'TEXT');                 // jméno z Discordu
 addColumn('users', 'name_custom', 'INTEGER NOT NULL DEFAULT 0'); // 1 = hráč si nastavil vlastní přezdívku
 addColumn('users', 'main_role', 'TEXT');                    // informativní, povinná pro frontu
 addColumn('users', 'secondary_role', 'TEXT');
+addColumn('match_players', 'is_fill', 'INTEGER NOT NULL DEFAULT 0'); // hráč šel do hry přes FILL
 db.exec('UPDATE users SET discord_name = username WHERE discord_name IS NULL');
 
 db.getSetting = (key) => db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value ?? null;

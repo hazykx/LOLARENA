@@ -35,6 +35,9 @@ function resolve(key) {
   if ((m = key.match(/^position\/([a-z]+)\.svg$/)) && POSITIONS.includes(m[1])) {
     return { url: `${STATIC}/position-${m[1]}.svg`, type: 'image/svg+xml', ttl: 30 * DAY };
   }
+  if (key === 'position/fill.png') {        // FILL ikona je v klientu jen jako PNG
+    return { url: `${ORIGIN}/rcp-fe-lol-parties/global/default/icon-position-fill.png`, type: 'image/png', ttl: 30 * DAY };
+  }
   return null;
 }
 
