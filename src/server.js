@@ -13,6 +13,9 @@ const game = require('./game');
 const results = require('./results');
 const riot = require('./riot');
 const SqliteStore = require('./session-store');
+const testbots = require('./testbots');
+const { buildTestRofl } = require('./testrofl');
+const { parseRofl } = require('./rofl');
 
 if (config.onRailway && !config.persistentStorage) {
   console.warn('⚠️  Běžíš na Railway bez volume – databáze se při každém redeployi SMAŽE. Připoj volume (např. /data).');
@@ -286,6 +289,31 @@ app.post('/api/matches/:id/dispute', auth, wrap((req) => results.disputeResult(N
 app.post('/api/matches/:id/cancel', auth, wrap((req) => {
   if (!isAdmin(req.user.id)) throw Object.assign(new Error('Jen pro adminy.'), { status: 403 });
   return results.cancelMatch(Number(req.params.id));
+}));
+
+// ─────────────── Admin: testování ───────────────
+function adminOnly(req, res, next) {
+  if (!isAdmin(req.user.id)) return res.status(403).json({ error: 'Jen pro adminy.' });
+  next();
+}
+app.post('/api/admin/bots/fill', auth, adminOnly, wrap((req) => testbots.fillQueue(req.user.id)));
+app.post('/api/admin/bots/cleanup', auth, adminOnly, wrap(() => testbots.cleanup()));
+app.get('/api/admin/matches/:id/test-rofl', auth, adminOnly, (req, res) => {
+  const id = Number(req.params.id);
+  const winner = String(req.query.winner || '').toUpperCase();
+  const hasBots = db.prepare(`SELECT 1 FROM match_players WHERE match_id = ? AND user_id LIKE 'bot-%'`).get(id);
+  if (!hasBots) return res.status(400).json({ error: 'Testovací replay jde jen pro zápasy s boty.' });
+  try {
+    const buf = buildTestRofl(id, winner);
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Content-Disposition', `attachment; filename="test-zapas-${id}-${winner}.rofl"`);
+    res.send(buf);
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.post('/api/admin/rofl-check', auth, adminOnly, upload.single('rofl'), wrap((req) => {
+  if (!req.file?.buffer?.length) throw new Error('Chybí soubor .rofl.');
+  const r = parseRofl(req.file.buffer);
+  return { ...r, sizeMB: Math.round((req.file.size / 1048576) * 10) / 10 };
 }));
 
 app.use((err, req, res, next) => {

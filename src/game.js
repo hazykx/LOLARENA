@@ -17,6 +17,7 @@ const other = (t) => (t === 'A' ? 'B' : 'A');
 const pickRandom = (arr) => arr[crypto.randomInt(arr.length)];
 const userRoom = (id) => `user:${id}`;
 const opposite = (side) => (side === 'BLUE' ? 'RED' : 'BLUE');
+const isBot = (id) => String(id).startsWith('bot-');   // testovací boti (viz testbots.js)
 
 const stmtUser = db.prepare('SELECT id, username, avatar, elo FROM users WHERE id = ?');
 function pub(id) {
@@ -109,6 +110,11 @@ function startReadyCheck(entries) {
   for (const e of entries) userState.set(e.userId, { type: 'ready', id });
   emitReady(rc);
   bot.notifyReadyCheck(entries.map((e) => e.userId)).catch(() => {});
+  for (const e of entries) {
+    if (isBot(e.userId)) {
+      setTimeout(() => { try { respondReady(e.userId, id, true); } catch { /* už neplatí */ } }, 800 + crypto.randomInt(2500));
+    }
+  }
 }
 
 function readyPayload(rc, userId) {
@@ -160,7 +166,10 @@ function endReadyCheck(rc, declinedBy, success) {
 // Fáze: choice (kapitán A volí "první pick" nebo "strana") → side → pick ×4 → done
 function startDraft(entries) {
   const id = crypto.randomUUID();
-  const captainRole = pickRandom(ROLES);
+  // Test s boty: admin, který hraje s boty, je vždy kapitán. Jinak se role kapitánů losuje.
+  const testAdmin = entries.some((e) => isBot(e.userId))
+    && entries.find((e) => !isBot(e.userId) && config.admins.includes(e.userId));
+  const captainRole = testAdmin ? testAdmin.role : pickRandom(ROLES);
   const caps = entries.filter((e) => e.role === captainRole).map((e) => e.userId);
   if (crypto.randomInt(2)) caps.reverse();               // los, kdo začíná
 
@@ -225,6 +234,14 @@ function armTimer(d) {
   d.timer = setTimeout(() => {
     try { autoAct(d); } catch (e) { console.error('[draft] auto', e); }
   }, ms);
+  clearTimeout(d.botTimer);
+  if (isBot(d.captains[d.actor])) {
+    const actor = d.actor; const phase = d.phase; const round = d.round;
+    d.botTimer = setTimeout(() => {
+      if (d.phase === 'done' || d.actor !== actor || d.phase !== phase || d.round !== round) return;
+      try { autoAct(d, false); } catch (e) { console.error('[draft] bot', e); }
+    }, 1500 + crypto.randomInt(2000));
+  }
 }
 
 function joinTeamRoom(d, uid, t) {
@@ -248,11 +265,11 @@ function draftAction(userId, id, action) {
   applyAction(d, action || {}, false);
 }
 
-function autoAct(d) {
+function autoAct(d, auto = true) {
   if (d.phase === 'done') return;
-  if (d.phase === 'choice') return applyAction(d, { value: pickRandom(['pick', 'side']) }, true);
-  if (d.phase === 'side') return applyAction(d, { value: pickRandom(['BLUE', 'RED']) }, true);
-  return applyAction(d, { userId: pickRandom(Object.values(d.pool).flat()) }, true);
+  if (d.phase === 'choice') return applyAction(d, { value: pickRandom(['pick', 'side']) }, auto);
+  if (d.phase === 'side') return applyAction(d, { value: pickRandom(['BLUE', 'RED']) }, auto);
+  return applyAction(d, { userId: pickRandom(Object.values(d.pool).flat()) }, auto);
 }
 
 function applyAction(d, action, auto) {
@@ -399,8 +416,18 @@ async function onDisconnect(userId) {
   disconnectTimers.set(userId, t);
 }
 
+// pro testovací boty
+function removeFromQueue(pred) {
+  let n = 0;
+  for (let i = queue.length - 1; i >= 0; i--) if (pred(queue[i].userId)) { queue.splice(i, 1); n++; }
+  if (n) broadcastQueue();
+  return n;
+}
+const anyInGame = (pred) => [...userState.keys()].some(pred);
+
 module.exports = {
   init, joinQueue, leaveQueue, queueSnapshot, broadcastQueue, getUserStatus,
   respondReady, draftJoin, draftAction, draftChat, emitMatchUpdate, onConnect, onDisconnect,
   userRoom, isInQueue: (uid) => queue.some((e) => e.userId === uid),
+  isBot, removeFromQueue, anyInGame,
 };

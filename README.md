@@ -33,7 +33,16 @@ npm start              # http://localhost:3000
 ```
 Potřebuješ Node.js 22. Databáze se vytvoří sama v `data/inhouse.db`.
 
-## Testování bez 10 lidí
+## Test na ostrém webu (admin)
+Admin (Discord ID v `ADMIN_DISCORD_IDS`) má v navigaci stránku **Admin**:
+1. Připoj se do fronty na libovolnou roli.
+2. Admin → **Doplnit frontu boty**. Boti hru přijmou a v draftu volí sami, ty jsi vždy kapitán.
+3. U zápasu s boty stáhni **Testovací replay** (vyhrál Blue/Red) a nahraj ho jako normální replay. Pak výsledek potvrď.
+4. Admin → **Smazat testovací data** – smaže boty i jejich zápasy a vrátí hráčům elo.
+
+**Kontrola replaye** na stejné stránce přečte libovolný skutečný `.rofl` a ukáže hráče, strany a statistiky (nic neukládá).
+
+## Testování bez 10 lidí (lokálně)
 V `.env` nastav `DEV_LOGIN=true` (a třeba `PICK_SECONDS=15`), spusť server a v druhém terminálu:
 ```bash
 node scripts/simulate.js        # 9 botů – ty se připoj na SUPPORT jako 10. hráč

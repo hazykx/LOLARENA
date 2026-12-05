@@ -3,7 +3,7 @@
 
   const ROLE_LABEL = { TOP: 'Top', JUNGLE: 'Jungle', MID: 'Mid', ADC: 'ADC', SUPPORT: 'Support' };
   const STATUS = {
-    in_progress: ['Probíhá', 'live'], awaiting_confirm: ['Čeká na potvrzení', 'warn'],
+    in_progress: ['Probíhá', 'run'], awaiting_confirm: ['Čeká na potvrzení', 'warn'],
     disputed: ['Rozporováno', 'bad'], finished: ['Dohráno', 'ok'], cancelled: ['Zrušeno', 'off'],
   };
 
@@ -119,13 +119,14 @@
     if (r.name !== 'home') S.seen = null;
     document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === r.name));
     window.scrollTo(0, 0);
-    const views = { home: viewHome, draft: viewDraft, match: viewMatch, profile: viewProfile, leaderboard: viewLeaderboard, matches: viewMatches };
+    const views = { home: viewHome, draft: viewDraft, match: viewMatch, profile: viewProfile, leaderboard: viewLeaderboard, matches: viewMatches, admin: viewAdmin };
     (views[r.name] || viewHome)(r.id);
     renderDock();
   }
   window.addEventListener('hashchange', render);
 
   function renderNav() {
+    $('#nav-admin').hidden = !S.me?.isAdmin;
     const el = $('#nav-user');
     if (!S.me) { el.innerHTML = '<a class="btn sm" href="/auth/discord">Přihlásit přes Discord</a>'; return; }
     el.innerHTML = `
@@ -449,6 +450,11 @@
       status = '<div class="card status-card"><div><h2>Zápas byl zrušen</h2><p>Elo se nezměnilo.</p></div></div>';
     }
 
+    const hasBots = players.some((p) => p.user_id.startsWith('bot-'));
+    const testRofl = v.isAdmin && hasBots && ['in_progress', 'disputed'].includes(m.status)
+      ? `<div class="card status-card"><div><h2>Testovací replay</h2><p>Stáhni ho a nahraj níže.</p></div>
+        <div class="acts"><button class="btn ghost" data-test-rofl="BLUE">Vyhrál Blue</button><button class="btn ghost" data-test-rofl="RED">Vyhrál Red</button></div></div>` : '';
+
     const upload = v.canUpload ? `<label class="drop" id="drop"><input type="file" accept=".rofl" id="rofl" hidden>${IC.upload}
       <b>Nahrát replay vítěze</b><span class="muted small">Soubor .rofl stáhneš v klientu v historii zápasů.</span></label><p class="hint" id="upload-status"></p>` : '';
 
@@ -459,6 +465,7 @@
       ${lobby}
       <div class="stack">
         ${status}
+        ${testRofl}
         <div class="vs"><div class="vs-head">${th('BLUE', 'left')}<span></span>${th('RED', 'right')}</div><div class="rows">${rows}</div></div>
         ${upload}
       </div>`;
@@ -472,6 +479,10 @@
     if ($('#confirm')) $('#confirm').onclick = act(`/api/matches/${id}/confirm`, 'Výsledek potvrzen');
     if ($('#dispute')) $('#dispute').onclick = () => { if (confirm('Rozporovat výsledek? Rozhodne admin.')) act(`/api/matches/${id}/dispute`, 'Výsledek rozporován')(); };
     if ($('#cancel')) $('#cancel').onclick = () => { if (confirm('Zrušit zápas bez změny ela?')) act(`/api/matches/${id}/cancel`, 'Zápas zrušen')(); };
+
+    app.querySelectorAll('[data-test-rofl]').forEach((b) => {
+      b.onclick = () => download(`/api/admin/matches/${id}/test-rofl?winner=${b.dataset.testRofl}`, `test-zapas-${id}-${b.dataset.testRofl}.rofl`);
+    });
 
     const drop = $('#drop');
     if (drop) {
@@ -572,6 +583,74 @@
     app.querySelectorAll('[data-main]').forEach((b) => { b.onclick = async () => {
       try { await api(`/api/me/accounts/${b.dataset.main}/main`, { method: 'POST' }); reload(); } catch (err) { toast(err.message, 'error'); }
     }; });
+  }
+
+  // ─────────── ADMIN ───────────
+  async function download(url, name) {
+    try {
+      const r = await fetch(url);
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Stažení selhalo');
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(await r.blob());
+      a.download = name;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    } catch (e) { toast(e.message, 'error'); }
+  }
+
+  function viewAdmin() {
+    if (!S.me?.isAdmin) { app.innerHTML = '<div class="empty">Jen pro adminy</div>'; return; }
+    app.innerHTML = `<h1 class="page-title">Admin</h1>
+      <div class="admin-grid">
+        <div class="card">
+          <div class="card-head"><h2>Test s boty</h2></div>
+          <p class="muted">Připoj se do fronty a volná místa doplň boty. Boti hru přijmou a v draftu volí sami. Ty budeš kapitán.</p>
+          <div class="btn-row"><button class="btn" id="bots-fill">Doplnit frontu boty</button>
+            <button class="btn danger" id="bots-clean">Smazat testovací data</button></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>Kontrola replaye</h2></div>
+          <label class="drop" id="chk-drop"><input type="file" accept=".rofl" id="chk-file" hidden>${IC.upload}
+            <b>Nahraj libovolný .rofl</b><span class="muted small">Ukáže, co z něj web přečte. Nic se neuloží.</span></label>
+          <p class="hint" id="chk-status"></p>
+        </div>
+      </div>
+      <div id="chk-out"></div>`;
+
+    $('#bots-fill').onclick = async () => {
+      try { const r = await api('/api/admin/bots/fill', { method: 'POST' }); toast(r.added ? `Přidáno botů: ${r.added}` : 'Fronta je už plná', 'success'); location.hash = '#/'; }
+      catch (e) { toast(e.message, 'error'); }
+    };
+    $('#bots-clean').onclick = async () => {
+      if (!confirm('Smazat všechny boty a zápasy s nimi? Hráčům se vrátí elo z těchto zápasů.')) return;
+      try { const r = await api('/api/admin/bots/cleanup', { method: 'POST' }); toast(`Smazáno zápasů: ${r.matches}`, 'success'); refreshMe(); }
+      catch (e) { toast(e.message, 'error'); }
+    };
+
+    const drop = $('#chk-drop');
+    const check = async (file) => {
+      if (!file) return;
+      $('#chk-status').textContent = `Čtu ${file.name}…`;
+      $('#chk-out').innerHTML = '';
+      const fd = new FormData(); fd.append('rofl', file);
+      try {
+        const r = await api('/api/admin/rofl-check', { method: 'POST', body: fd });
+        const win = r.players.find((p) => p.win)?.team;
+        $('#chk-status').textContent = '';
+        $('#chk-out').innerHTML = `<div class="card chk">
+          <div class="card-head"><h2>${win ? `Vyhrál ${sideName(win)}` : 'Vítěz nenalezen'}</h2>
+            <span class="faint small">${esc(file.name)}, verze ${esc(r.gameVersion || '?')}, ${fmtDur(r.gameLength * 1000)}</span></div>
+          <table class="tbl"><thead><tr><th>Strana</th><th>Hráč</th><th>Pozice</th><th>Champion</th><th class="num">KDA</th><th class="num">CS</th><th class="num">Dmg</th><th class="num">Vision</th></tr></thead><tbody>
+          ${r.players.map((p) => `<tr><td>${sideChip(p.team)}</td><td>${esc(p.gameName)}<span class="faint">#${esc(p.tagLine)}</span>${p.win ? ' <span class="chip-s ok">Výhra</span>' : ''}</td>
+            <td class="muted">${esc(p.position || '–')}</td><td>${esc(p.champion)}</td><td class="num">${p.kills}/${p.deaths}/${p.assists}</td>
+            <td class="num">${p.cs}</td><td class="num">${p.damage.toLocaleString('cs-CZ')}</td><td class="num">${p.vision}</td></tr>`).join('')}
+          </tbody></table></div>`;
+      } catch (e) { $('#chk-status').textContent = ''; toast(e.message, 'error'); }
+    };
+    $('#chk-file').onchange = (e) => check(e.target.files[0]);
+    drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('over'); };
+    drop.ondragleave = () => drop.classList.remove('over');
+    drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('over'); check(e.dataTransfer.files[0]); };
   }
 
   // ─────────── ŽEBŘÍČEK / ZÁPASY ───────────

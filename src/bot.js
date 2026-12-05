@@ -27,7 +27,7 @@ async function getGuild() {
 }
 
 async function dm(userId, text) {
-  if (!ready || !config.discord.sendDMs || userId.startsWith('dev-')) return;
+  if (!ready || !config.discord.sendDMs || !/^\d+$/.test(userId)) return;   // dev-/bot- testovací účty přeskočit
   try {
     const u = await client.users.fetch(userId);
     await u.send(text);
@@ -60,7 +60,7 @@ async function createMatchVoice(match, teams) {
       overwrites.push({ id: guild.roles.everyone.id, deny: [P.Connect] });
       overwrites.push({ id: client.user.id, allow: [P.ViewChannel, P.Connect, P.ManageChannels, P.CreateInstantInvite] });
       for (const uid of teams[side]) {
-        const member = await guild.members.fetch(uid).catch(() => null);
+        const member = /^\d+$/.test(uid) ? await guild.members.fetch(uid).catch(() => null) : null;
         if (member) overwrites.push({ id: uid, allow: [P.ViewChannel, P.Connect, P.Speak] });
       }
     }
