@@ -731,7 +731,6 @@
       : r ? `<div class="sc-rank"><img class="emblem" src="/cdn/rank/${r.tier.toLowerCase()}.png" width="48" height="36" alt="">
           <div><b>${TIER_NAME(r.tier)}${APEX.includes(r.tier) ? '' : ` ${r.rank}`}</b><span>${r.lp} LP${rk.solo ? '' : ', Flex'}</span></div></div>`
         : `<div class="sc-rank">${miniCrest(null)}<div><b class="muted">Unranked</b></div></div>`;
-    const record = r ? wrCell(r.wins, r.wins + r.losses) : '<div class="sc-num"><b class="faint">–</b></div>';
 
     let soloq;
     const sq = p.soloq;
@@ -756,7 +755,6 @@
         ${a ? `<a class="sc-rid" href="${esc(opggProfile(a))}" target="_blank" rel="noopener" title="Profil na OP.GG">${esc(a.game_name)}<span class="faint">#${esc(a.tag_line)}</span>${IC.ext}</a>` : ''}
         ${rankHtml}
       </div>
-      <div class="sc-sec sc-wr"><span class="sc-label">Ranked</span>${record}</div>
       <div class="sc-sec"><span class="sc-label">Role</span><div class="sc-role">${roleIcon(p.role)}${ROLE_LABEL[p.role]}</div></div>
       <div class="sc-sec"><span class="sc-label">Soloq championi</span>${soloq}</div>
       <div class="sc-sec"><span class="sc-label">Inhouse – ${ROLE_LABEL[p.role]}${inh.games ? ` <span class="faint">${inh.games} ${plural(inh.games, 'hra', 'hry', 'her')}, ${Math.round((inh.wins / inh.games) * 100)} %</span>` : ''}</span>${inhouse}</div>

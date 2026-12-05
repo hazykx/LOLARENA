@@ -431,8 +431,6 @@ a.mp:hover { background: var(--hover); }
 .sc-rank span { font-size: 12px; color: var(--muted); }
 .sc-sec { padding: 12px 14px; border-top: 1px solid var(--line); }
 .sc-label { display: block; margin-bottom: 8px; font-size: 12px; color: var(--muted); }
-.sc-wr { display: flex; align-items: center; justify-content: space-between; }
-.sc-wr .sc-label { margin: 0; }
 .sc-role { display: flex; align-items: center; gap: 8px; font-weight: 600; }
 .sc-role .ri { color: var(--accent); }
 .sc-champ { display: flex; align-items: center; gap: 10px; padding: 5px 0; }
