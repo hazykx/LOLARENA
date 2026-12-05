@@ -47,6 +47,10 @@ p { margin: 0; }
 .foot a { color: var(--muted); text-decoration: underline; text-underline-offset: 2px; }
 .foot a:hover { color: var(--accent); }
 
+/* obrázky nejde přetáhnout, označit ani otevřít v menu (klik projde na odkaz kolem) */
+img, .av, .champ, .ri { -webkit-user-drag: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+img { pointer-events: none; }
+
 /* ikony */
 .ic { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
 .ri { display: inline-block; width: 22px; height: 22px; flex-shrink: 0; color: var(--muted); background-color: currentColor;

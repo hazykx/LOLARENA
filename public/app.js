@@ -50,6 +50,11 @@
   const socket = io();
   const app = document.getElementById('app');
 
+  // Bez menu „Uložit obrázek“ a bez přetahování obrázků
+  const isImage = (el) => el instanceof Element && el.closest('img, .av, .champ, .ri');
+  document.addEventListener('contextmenu', (e) => { if (isImage(e.target)) e.preventDefault(); });
+  document.addEventListener('dragstart', (e) => { if (isImage(e.target)) e.preventDefault(); });
+
   // ─────────── helpery ───────────
   const $ = (s, r = document) => r.querySelector(s);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
