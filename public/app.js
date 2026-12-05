@@ -31,10 +31,12 @@
   let CHAMPS = null;
   async function loadChampions() {
     try {
-      const r = await fetch('/cdn/champions.json');
+      const r = await fetch('/cdn/champions-v2.json');
       if (!r.ok) return;
+      const list = await r.json();
       const m = new Map();
-      for (const c of await r.json()) { m.set(normChamp(c.alias), c); m.set(normChamp(c.name), c); }
+      for (const c of list) m.set(normChamp(c.alias), c);                       // alias z replaye má přednost
+      for (const c of list) if (!m.has(normChamp(c.name))) m.set(normChamp(c.name), c);
       CHAMPS = m;
     } catch { /* bez ikon championů */ }
   }

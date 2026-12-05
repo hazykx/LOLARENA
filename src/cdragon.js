@@ -17,11 +17,11 @@ fs.mkdirSync(CACHE_DIR, { recursive: true });
 // Povolené soubory: klíč v URL /cdn/… → zdroj, typ, jak dlouho platí cache
 function resolve(key) {
   let m;
-  if (key === 'champions.json') {
+  if (key === 'champions-v2.json') {
     return { url: `${GAME_DATA}/champion-summary.json`, type: 'application/json', ttl: DAY, transform: compactChampions };
   }
-  if ((m = key.match(/^champion\/(\d{1,5})\.png$/))) {
-    return { url: `${GAME_DATA}/champion-icons/${m[1]}.png`, type: 'image/png', ttl: 14 * DAY };
+  if ((m = key.match(/^champion\/(\d{1,4})\.png$/))) {
+    return { url: `${GAME_DATA}/champion-icons/${m[1]}.png`, type: 'image/png', ttl: 3 * DAY };
   }
   if ((m = key.match(/^position\/([a-z]+)\.svg$/)) && POSITIONS.includes(m[1])) {
     return { url: `${STATIC}/position-${m[1]}.svg`, type: 'image/svg+xml', ttl: 30 * DAY };
@@ -29,10 +29,13 @@ function resolve(key) {
   return null;
 }
 
-// champion-summary.json má ~260 položek s popisy – pošleme jen to, co web potřebuje
+// champion-summary.json obsahuje i varianty z herních módů (např. Jade_Garen, id 60086) se stejným
+// jménem a starými ikonami – necháme jen běžné championy a pošleme jen to, co web potřebuje
 function compactChampions(buf) {
   const list = JSON.parse(buf.toString('utf8'));
-  const out = list.filter((c) => c.id > 0).map((c) => ({ id: c.id, alias: c.alias, name: c.name }));
+  const out = list
+    .filter((c) => c.id > 0 && c.id < 10000 && !String(c.alias).includes('_'))
+    .map((c) => ({ id: c.id, alias: c.alias, name: c.name }));
   return Buffer.from(JSON.stringify(out));
 }
 
@@ -75,7 +78,7 @@ function handler(req, res) {
     if (!r) return res.status(404).end();
     res.set({
       'Content-Type': r.type,
-      'Cache-Control': `public, max-age=${Math.min(r.ttl, 7 * DAY)}`,
+      'Cache-Control': `public, max-age=${Math.min(r.ttl, DAY)}`,
       'X-Content-Type-Options': 'nosniff',
       // SVG z cizího zdroje nesmí na naší doméně spouštět skripty
       'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'",
