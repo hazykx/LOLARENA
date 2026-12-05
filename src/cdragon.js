@@ -2,12 +2,15 @@
 // Web je stáhne sám, uloží na disk (volume) a posílá je ze své domény:
 // rychlejší, funguje i při výpadku CommunityDragonu a IP adresy hráčů nejdou třetí straně.
 const fs = require('fs');
+const sharp = require('sharp');
 const path = require('path');
 const db = require('./db');
 
 const ORIGIN = process.env.CDRAGON_BASE || 'https://raw.communitydragon.org/latest/plugins';
 const GAME_DATA = `${ORIGIN}/rcp-be-lol-game-data/global/default/v1`;
-const STATIC = `${ORIGIN}/rcp-fe-lol-static-assets/global/default/svg`;
+const STATIC_ROOT = `${ORIGIN}/rcp-fe-lol-static-assets/global/default`;
+const STATIC = `${STATIC_ROOT}/svg`;
+const TIERS = ['iron', 'bronze', 'silver', 'gold', 'platinum', 'emerald', 'diamond', 'master', 'grandmaster', 'challenger'];
 const CACHE_DIR = path.join(path.dirname(db.file), 'cdragon-cache');
 const DAY = 86400;
 const POSITIONS = ['top', 'jungle', 'middle', 'bottom', 'utility'];
@@ -22,6 +25,12 @@ function resolve(key) {
   }
   if ((m = key.match(/^champion\/(\d{1,4})\.png$/))) {
     return { url: `${GAME_DATA}/champion-icons/${m[1]}.png`, type: 'image/png', ttl: 3 * DAY };
+  }
+  if ((m = key.match(/^rank\/([a-z]+)\.png$/)) && TIERS.includes(m[1])) {
+    return { url: `${STATIC_ROOT}/ranked-emblem/emblem-${m[1]}.png`, type: 'image/png', ttl: 30 * DAY, transform: cropEmblem };
+  }
+  if ((m = key.match(/^rank-mini\/([a-z]+)\.svg$/)) && (TIERS.includes(m[1]) || m[1] === 'unranked')) {
+    return { url: `${STATIC_ROOT}/ranked-mini-crests/${m[1]}.svg`, type: 'image/svg+xml', ttl: 30 * DAY };
   }
   if ((m = key.match(/^position\/([a-z]+)\.svg$/)) && POSITIONS.includes(m[1])) {
     return { url: `${STATIC}/position-${m[1]}.svg`, type: 'image/svg+xml', ttl: 30 * DAY };
@@ -39,13 +48,25 @@ function compactChampions(buf) {
   return Buffer.from(JSON.stringify(out));
 }
 
+// Emblémy ranků jsou 1280×720 (některé 2560×1440) a emblém je jen malý uprostřed.
+// Všechny tiery mají střed na stejném místě, takže stačí jeden výřez (28 % × 38 %, střed 47 %) –
+// vyšší tiery zůstanou větší jako v klientu. Výsledek zmenšíme na 240×180.
+async function cropEmblem(buf) {
+  const img = sharp(buf);
+  const { width, height } = await img.metadata();
+  const w = Math.round(width * 0.28);
+  const h = Math.round(height * 0.38);
+  return img.extract({ left: Math.round(width / 2 - w / 2), top: Math.round(height * 0.47 - h / 2), width: w, height: h })
+    .resize({ width: 240 }).png({ compressionLevel: 9 }).toBuffer();
+}
+
 const inflight = new Map();
 
 async function download(key, src) {
   const r = await fetch(src.url, { signal: AbortSignal.timeout(10000) });
   if (!r.ok) throw new Error(`CommunityDragon vrátil ${r.status}`);
   let buf = Buffer.from(await r.arrayBuffer());
-  if (src.transform) buf = src.transform(buf);
+  if (src.transform) buf = await src.transform(buf);
   const file = path.join(CACHE_DIR, key.replace(/\//g, '__'));
   await fs.promises.writeFile(`${file}.tmp`, buf);
   await fs.promises.rename(`${file}.tmp`, file);

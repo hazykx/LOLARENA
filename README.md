@@ -70,7 +70,8 @@ Aplikace nepotřebuje žádný konfigurační soubor – Railway pozná Node.js 
    | `DISCORD_BOT_TOKEN` | pro voice roomky | token bota |
    | `DISCORD_GUILD_ID` | pro voice roomky | ID serveru |
    | `ADMIN_DISCORD_IDS` | doporučeno | tvoje Discord ID (víc oddělit čárkou) |
-   | `DISCORD_VOICE_CATEGORY_ID`, `DISCORD_ANNOUNCE_CHANNEL_ID`, `RIOT_API_KEY` | ne | viz `.env.example` |
+   | `RIOT_API_KEY` | pro ranky v profilu | osobní klíč z developer.riotgames.com |
+   | `DISCORD_VOICE_CATEGORY_ID`, `DISCORD_ANNOUNCE_CHANNEL_ID` | ne | viz `.env.example` |
 
    `BASE_URL`, `PORT`, `SESSION_SECRET` a `DB_FILE` **nevyplňuj**. `DEV_LOGIN` na produkci nezapínej.
 5. **Discord redirect** – v Developer Portalu → OAuth2 → Redirects přidej

@@ -68,6 +68,24 @@
   const delta = (n) => `<span class="${n >= 0 ? 'plus' : 'minus'}">${n >= 0 ? '+' : '−'}${Math.abs(n)}</span>`;
   const profileHref = (id) => `#/profile/${encodeURIComponent(id)}`;
   const fmtNum = (n, d = 1) => (n == null || !Number.isFinite(n) ? '–' : n.toLocaleString('cs-CZ', { minimumFractionDigits: d, maximumFractionDigits: d }));
+  // LoL rank z Riot API: { tier: 'DIAMOND', rank: 'I', lp, wins, losses }
+  const APEX = ['MASTER', 'GRANDMASTER', 'CHALLENGER'];
+  const TIER_NAME = (t) => t.charAt(0) + t.slice(1).toLowerCase();
+  const rankTitle = (r) => `${r.tier}${APEX.includes(r.tier) ? '' : ` ${r.rank}`} – ${r.lp} LP`;
+  const rankShort = (r) => `${TIER_NAME(r.tier)}${APEX.includes(r.tier) ? '' : ` ${r.rank}`}, ${r.lp} LP`;
+  const rankRecord = (r) => `${r.wins}W – ${r.losses}L (${Math.round((r.wins / Math.max(1, r.wins + r.losses)) * 100)}%)`;
+  const miniCrest = (tier) => `<img class="crest" src="/cdn/rank-mini/${tier ? tier.toLowerCase() : 'unranked'}.svg" width="16" height="16" alt="">`;
+  function rankBlock(acc) {
+    const rk = acc?.rank;
+    if (!rk || rk.error) return '';
+    const r = rk.solo || rk.flex;
+    const queue = rk.solo ? 'Solo/Duo' : 'Flex';
+    const who = `${acc.game_name}#${acc.tag_line}`;
+    if (!r) return `<div class="rank unranked" title="${esc(who)}">${miniCrest(null)}<div class="rank-txt"><b>UNRANKED</b><span>${esc(who)}</span></div></div>`;
+    return `<div class="rank" title="${queue}, ${esc(who)}"><img class="emblem" src="/cdn/rank/${r.tier.toLowerCase()}.png" width="80" height="60" alt="${TIER_NAME(r.tier)}">
+      <div class="rank-txt"><b>${rankTitle(r)}</b><span>${rankRecord(r)}${rk.solo ? '' : ' <span class="faint">Flex</span>'}</span></div></div>`;
+  }
+
   const plural = (n, one, few, many) => (n === 1 ? one : n >= 2 && n <= 4 ? few : many);
   const fmtPct = (n) => (n == null || !Number.isFinite(n) ? '–' : `${Math.round(n * 100)} %`);
 
@@ -580,8 +598,9 @@
 
     const accounts = d.accounts.map((a) => `<div class="acc${a.is_main ? ' main' : ''}">
         <span class="reg">${esc(a.region)}</span>
-        <span class="rid">${esc(a.game_name)}<span class="faint">#${esc(a.tag_line)}</span></span>
-        ${a.is_main ? '<span class="chip-s">Hlavní</span>' : ''}
+        <div class="acc-main"><div class="rid">${esc(a.game_name)}<span class="faint">#${esc(a.tag_line)}</span>${a.is_main ? ' <span class="chip-s">Hlavní</span>' : ''}</div>
+          ${a.rank && !a.rank.error ? `<div class="acc-rank">${miniCrest((a.rank.solo || a.rank.flex)?.tier)}${(a.rank.solo || a.rank.flex) ? rankShort(a.rank.solo || a.rank.flex) : 'Unranked'}${!a.rank.solo && a.rank.flex ? ' <span class="faint">Flex</span>' : ''}</div>` : ''}
+          ${a.rank?.error === 'notFound' ? '<div class="acc-rank bad">Riot ID nenalezeno</div>' : ''}</div>
         ${d.isMe ? `<span class="acts">${!a.is_main && a.region === 'EUNE' ? `<button class="btn bare icon sm" data-main="${a.id}" title="Nastavit jako hlavní" aria-label="Nastavit jako hlavní">${IC.star}</button>` : ''}
           <button class="btn bare icon sm" data-del="${a.id}" title="Odebrat" aria-label="Odebrat účet">${IC.x}</button></span>` : ''}
       </div>`).join('') || '<div class="empty">Žádné účty</div>';
@@ -604,7 +623,7 @@
     app.innerHTML = `
       <div class="phead">${avatar(u, 72)}
         <div><h1>${esc(u.username)}</h1><div class="muted">${d.rank ? `${d.rank}. místo v žebříčku` : 'Zatím bez zápasu'}</div></div>
-        <div class="pelo"><b>${u.elo}</b><span>elo</span></div></div>
+        <div class="phead-right">${rankBlock(d.accounts.find((x) => x.is_main) || d.accounts[0])}<div class="pelo"><b>${u.elo}</b><span>elo</span></div></div></div>
       <div class="strip">
         <div><b>${games}</b><span>Zápasy</span></div>
         <div><b>${wr != null ? `${wr} %` : '–'}</b><span><span class="ok">${u.wins}</span> ${plural(u.wins, 'výhra', 'výhry', 'výher')}, <span class="bad">${u.losses}</span> ${plural(u.losses, 'prohra', 'prohry', 'proher')}</span></div>
@@ -671,6 +690,10 @@
           <p class="muted">Připoj se do fronty a volná místa doplň boty. Boti hru přijmou a v draftu volí sami. Ty budeš kapitán.</p>
           <div class="btn-row"><button class="btn" id="bots-fill">Doplnit frontu boty</button>
             <button class="btn danger" id="bots-clean">Smazat testovací data</button></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>Riot API</h2>${S.config.riotApi ? '<span class="chip-s ok">Klíč nastavený</span>' : '<span class="chip-s bad">Klíč chybí</span>'}</div>
+          <p class="muted">${S.config.riotApi ? 'Ranky hráčů se načítají a obnovují každých 30 minut.' : 'Bez proměnné RIOT_API_KEY se ranky hráčů nezobrazí.'}</p>
         </div>
         <div class="card">
           <div class="card-head"><h2>Kontrola replaye</h2></div>

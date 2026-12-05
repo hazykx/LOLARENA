@@ -18,6 +18,7 @@ const { buildTestRofl } = require('./testrofl');
 const { parseRofl } = require('./rofl');
 const cdragon = require('./cdragon');
 const statsLib = require('./stats');
+const ranks = require('./ranks');
 
 if (config.onRailway && !config.persistentStorage) {
   console.warn('⚠️  Běžíš na Railway bez volume – databáze se při každém redeployi SMAŽE. Připoj volume (např. /data).');
@@ -58,8 +59,8 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 150
 const isAdmin = (uid) => config.admins.includes(uid);
 const getUser = (id) => db.prepare('SELECT * FROM users WHERE id = ?').get(id);
 const getAccounts = (uid) => db.prepare(
-  'SELECT id, game_name, tag_line, region, is_main, puuid IS NOT NULL AS verified FROM lol_accounts WHERE user_id = ? ORDER BY is_main DESC, id',
-).all(uid);
+  'SELECT id, game_name, tag_line, region, is_main, puuid IS NOT NULL AS verified, rank_json FROM lol_accounts WHERE user_id = ? ORDER BY is_main DESC, id',
+).all(uid).map(({ rank_json: rj, ...a }) => ({ ...a, rank: ranks.parse(rj) }));
 
 function upsertUser(id, username, avatar) {
   db.prepare(`INSERT INTO users (id, username, avatar, created_at) VALUES (?, ?, ?, ?)
@@ -149,7 +150,7 @@ app.post('/auth/logout', (req, res) => req.session.destroy(() => res.json({ ok: 
 // ─────────────── API ───────────────
 app.get('/api/config', (req, res) => res.json({
   roles: config.roles, regions: config.regions, mainRegion: config.mainRegion,
-  devLogin: config.devLogin, timers: config.timers,
+  devLogin: config.devLogin, timers: config.timers, riotApi: !!config.riotApiKey,
 }));
 
 app.get('/api/me', (req, res) => {
@@ -177,6 +178,7 @@ app.post('/api/me/accounts', auth, wrap(async (req) => {
   try {
     db.prepare(`INSERT INTO lol_accounts (user_id, game_name, tag_line, region, puuid, is_main, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?)`).run(req.user.id, gameName, tagLine, region, lookup.puuid || null, makeMain, Date.now());
+    ranks.ensureFresh(req.user.id, 0);   // rank nového účtu načíst na pozadí
   } catch (e) {
     if (String(e.message).includes('UNIQUE')) throw new Error('Tento účet už je přidaný (u tebe nebo u jiného hráče).');
     throw e;
@@ -209,9 +211,10 @@ app.post('/api/me/accounts/:id/main', auth, wrap((req) => {
   return { accounts: getAccounts(req.user.id) };
 }));
 
-app.get('/api/users/:id', wrap((req) => {
+app.get('/api/users/:id', wrap(async (req) => {
   const u = getUser(req.params.id);
   if (!u) throw Object.assign(new Error('Hráč neexistuje.'), { status: 404 });
+  await ranks.ensureFresh(u.id);   // rank z Riot API (max ~3 s, jinak z cache)
   const stats = db.prepare(`SELECT COUNT(*) games, SUM(p.win) wins, SUM(p.kills) kills, SUM(p.deaths) deaths,
       SUM(p.assists) assists, AVG(p.cs) cs, AVG(p.damage) damage, AVG(p.vision) vision
     FROM match_players p JOIN matches m ON m.id = p.match_id WHERE p.user_id = ? AND m.status = 'finished'`).get(u.id);

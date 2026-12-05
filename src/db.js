@@ -83,6 +83,15 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE INDEX IF NOT EXISTS ix_sessions_expires ON sessions(expires);
 `);
 
+// Migrace: sloupce přidané v novějších verzích
+const addColumn = (table, column, type) => {
+  if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+  }
+};
+addColumn('lol_accounts', 'rank_json', 'TEXT');          // { solo, flex } z Riot API
+addColumn('lol_accounts', 'rank_updated_at', 'INTEGER');
+
 db.getSetting = (key) => db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value ?? null;
 db.setSetting = (key, value) => db.prepare(
   'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
