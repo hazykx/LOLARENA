@@ -23,6 +23,7 @@ module.exports = {
     guildId: process.env.DISCORD_GUILD_ID || '',
     voiceCategoryId: process.env.DISCORD_VOICE_CATEGORY_ID || '',
     announceChannelId: process.env.DISCORD_ANNOUNCE_CHANNEL_ID || '',
+    queueChannelId: process.env.DISCORD_QUEUE_CHANNEL_ID || '',   // jinak textová roomka "queue"
     privateVoice: process.env.PRIVATE_VOICE !== 'false',
     sendDMs: process.env.SEND_DMS !== 'false',
   },

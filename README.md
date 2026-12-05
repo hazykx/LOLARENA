@@ -5,6 +5,9 @@ Node.js aplikace (Express + Socket.IO + SQLite + discord.js). Web i bot běží 
 ## Co umí
 - **Přihlášení přes Discord** (OAuth2, scope `identify`)
 - **Fronta** – hráč si vybere roli, ve frontě může být neomezeně lidí. Hraje vždy prvních 2 hráčů z každé role (podle času připojení), ostatní čekají.
+- **Fronta přes Discord** – bot v textové roomce `queue` drží zprávu s aktuální frontou a tlačítky rolí (+ Odejít z fronty).
+  Kdo se přidá přes Discord, zůstává ve frontě i bez otevřeného webu; hru přijme tlačítkem v DM. Bot v roomce potřebuje
+  *View Channel*, *Send Messages*, *Embed Links* a *Read Message History*.
 - **ACCEPT** – po nalezení 10 hráčů má každý 60 s na přijetí. Kdo odmítne / nestihne, vypadne z fronty a jeho místo hned dostane další v pořadí
   na stejné roli s novými 60 s; ostatním přijetí zůstává. Když náhrada není, všichni se vrací na své původní místo.
 - **Draft** – náhodně se vybere role kapitánů (oba kapitáni jsou z ní), los určí, kdo začíná.
@@ -78,7 +81,7 @@ Aplikace nepotřebuje žádný konfigurační soubor – Railway pozná Node.js 
    | `RIOT_API_KEY` | pro ranky v profilu | osobní klíč z developer.riotgames.com |
    | `TWITCH_CLIENT_ID`, `TWITCH_CLIENT_SECRET` | pro Twitch | aplikace z dev.twitch.tv/console |
    | `KICK_CLIENT_ID`, `KICK_CLIENT_SECRET` | pro Kick | aplikace z kick.com/settings/developer |
-   | `DISCORD_VOICE_CATEGORY_ID`, `DISCORD_ANNOUNCE_CHANNEL_ID` | ne | viz `.env.example` |
+   | `DISCORD_VOICE_CATEGORY_ID`, `DISCORD_ANNOUNCE_CHANNEL_ID`, `DISCORD_QUEUE_CHANNEL_ID` | ne | viz `.env.example` |
 
    `BASE_URL`, `PORT`, `SESSION_SECRET` a `DB_FILE` **nevyplňuj**. `DEV_LOGIN` na produkci nezapínej.
 5. **Discord redirect** – v Developer Portalu → OAuth2 → Redirects přidej
@@ -110,7 +113,7 @@ src/server.js    HTTP API, Discord OAuth, Socket.IO
 src/game.js      fronta, accept, draft, chat
 src/results.js   nahrání ROFL, potvrzení, elo
 src/rofl.js      parser .rofl
-src/bot.js       Discord bot (voice roomky, DM, oznámení)
+src/bot.js       Discord bot (fronta v roomce queue, voice roomky, DM s přijetím hry, oznámení)
 src/streams.js   Twitch/Kick propojení a kontrola, kdo vysílá
 src/db.js        SQLite schéma
 src/session-store.js  přihlášení uložená v SQLite

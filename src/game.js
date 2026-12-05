@@ -9,7 +9,7 @@ const ranks = require('./ranks');
 const ROLES = config.roles;
 let io = null;
 
-const queue = [];                 // { userId, role, joinedAt }
+const queue = [];                 // { userId, role, joinedAt, discord } – discord: připojil se přes Discord
 const readyChecks = new Map();    // id -> ready check
 const drafts = new Map();         // id -> draft
 const userState = new Map();      // userId -> { type: 'ready' | 'draft', id }
@@ -84,9 +84,9 @@ function queueSnapshot() {
       .map((d) => ({ id: d.id, captains: [pub(d.captains.A), pub(d.captains.B)] })),
   };
 }
-function broadcastQueue() { io?.emit('queue_state', queueSnapshot()); }
+function broadcastQueue() { io?.emit('queue_state', queueSnapshot()); bot.queueChanged(); }
 
-function joinQueue(userId, role) {
+function joinQueue(userId, role, source = 'web') {
   if (!ROLES.includes(role)) throw new Error('Neplatná role.');
   if (!hasMainAccount(userId)) throw new Error('Nejdřív si v profilu přidej hlavní EUNE účet.');
   if (!db.prepare('SELECT main_role FROM users WHERE id = ?').get(userId)?.main_role) {
@@ -98,11 +98,12 @@ function joinQueue(userId, role) {
 
   const existing = queue.find((e) => e.userId === userId);
   if (existing) {
+    if (source === 'discord') existing.discord = true;
     if (existing.role === role) return;
     existing.role = role;            // změna role = nové místo ve frontě
     existing.joinedAt = Date.now();
   } else {
-    queue.push({ userId, role, joinedAt: Date.now() });
+    queue.push({ userId, role, joinedAt: Date.now(), discord: source === 'discord' });
   }
   tryMatch();
 }
@@ -122,7 +123,7 @@ function tryMatch() {
     const entries = [];
     for (const [e, role] of slot) {
       queue.splice(queue.indexOf(e), 1);
-      entries.push({ userId: e.userId, role, joinedAt: e.joinedAt });
+      entries.push({ userId: e.userId, role, joinedAt: e.joinedAt, discord: e.discord });
     }
     startReadyCheck(entries);
   }
@@ -149,12 +150,18 @@ function armReady(rc) {
 function invite(rc, entries) {
   for (const e of entries) userState.set(e.userId, { type: 'ready', id: rc.id });
   freshRanks(entries.map((e) => e.userId), 0).catch(() => {});
-  bot.notifyReadyCheck(entries.map((e) => e.userId)).catch(() => {});
+  bot.notifyReadyCheck(entries.map((e) => e.userId), rc.id).catch(() => {});
   for (const e of entries) {
     if (isBot(e.userId)) {
       setTimeout(() => { try { respondReady(e.userId, rc.id, true); } catch { /* už neplatí */ } }, 800 + crypto.randomInt(2500));
     }
   }
+}
+
+// Konec potvrzení pro hráče: web i DM na Discordu
+function endReady(userId, payload) {
+  io.to(userRoom(userId)).emit('ready_end', payload);
+  bot.readyDone(userId, payload);
 }
 
 function startReadyCheck(entries) {
@@ -187,7 +194,7 @@ function respondReady(userId, id, accept) {
     readyChecks.delete(rc.id);
     for (const e of rc.entries) {
       userState.delete(e.userId);
-      io.to(userRoom(e.userId)).emit('ready_end', { success: true });
+      endReady(e.userId, { success: true });
     }
     startDraft(rc.entries);
     broadcastQueue();
@@ -204,7 +211,7 @@ function replaceOrCancel(rc, failedIds) {
   for (const f of failed) {
     userState.delete(f.userId);
     rc.accepted.delete(f.userId);
-    io.to(userRoom(f.userId)).emit('ready_end', { success: false, message: 'Hru jsi nepřijal – byl jsi odebrán z fronty.' });
+    endReady(f.userId, { success: false, message: 'Hru jsi nepřijal – byl jsi odebrán z fronty.' });
   }
 
   const taken = new Set();
@@ -213,7 +220,7 @@ function replaceOrCancel(rc, failedIds) {
     const q = nextInLine(f.role, taken);
     if (!q) break;
     taken.add(q);
-    subs.push({ userId: q.userId, role: f.role, joinedAt: q.joinedAt });
+    subs.push({ userId: q.userId, role: f.role, joinedAt: q.joinedAt, discord: q.discord });
   }
 
   if (subs.length === failed.length) {
@@ -232,10 +239,8 @@ function replaceOrCancel(rc, failedIds) {
   readyChecks.delete(rc.id);
   for (const e of rc.entries) {
     userState.delete(e.userId);
-    if (!queue.some((q) => q.userId === e.userId)) queue.push({ userId: e.userId, role: e.role, joinedAt: e.joinedAt });
-    io.to(userRoom(e.userId)).emit('ready_end', {
-      success: false, message: 'Někdo hru nepřijal a ve frontě není náhrada. Vracíš se na své původní místo.',
-    });
+    if (!queue.some((q) => q.userId === e.userId)) queue.push({ userId: e.userId, role: e.role, joinedAt: e.joinedAt, discord: e.discord });
+    endReady(e.userId, { success: false, message: 'Někdo hru nepřijal a ve frontě není náhrada. Vracíš se na své původní místo.' });
   }
   tryMatch();
 }
@@ -489,10 +494,12 @@ function onConnect(socket, userId) {
 
 async function onDisconnect(userId) {
   if ((await io.in(userRoom(userId)).fetchSockets()).length) return;
-  if (!queue.some((e) => e.userId === userId)) return;
+  // kdo se připojil přes Discord, zůstává ve frontě i bez otevřeného webu (hru přijme v DM)
+  if (!queue.some((e) => e.userId === userId && !e.discord)) return;
   const t = setTimeout(async () => {
     disconnectTimers.delete(userId);
-    if (!(await io.in(userRoom(userId)).fetchSockets()).length && leaveQueue(userId)) {
+    const e = queue.find((q) => q.userId === userId);
+    if (e && !e.discord && !(await io.in(userRoom(userId)).fetchSockets()).length && leaveQueue(userId)) {
       console.log(`[queue] ${userId} odebrán z fronty (odpojen)`);
     }
   }, config.timers.disconnectGrace * 1000);

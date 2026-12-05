@@ -1,23 +1,28 @@
-// Discord bot – voice roomky pro týmy, pozvánky, DM notifikace.
+// Discord bot – fronta v textové roomce "queue", voice roomky pro týmy, pozvánky, DM notifikace.
 // Když není nastaven DISCORD_BOT_TOKEN, všechny funkce jsou no-op a web funguje dál.
 const config = require('./config');
-
+const db = require('./db');
 
 let client = null;
 let ready = false;
 let djs = null;
+const D = () => djs || (djs = require('discord.js'));
+const game = () => require('./game');     // game.js načítá bot.js, proto až při použití
+const LABEL = { TOP: 'Top', JUNGLE: 'Jungle', MID: 'Mid', ADC: 'ADC', SUPPORT: 'Support' };
 
 async function start() {
   if (!config.discord.botToken) {
     console.log('[bot] DISCORD_BOT_TOKEN není nastaven – bot je vypnutý (voice roomky se nevytvoří).');
     return;
   }
-  djs = require('discord.js');
+  D();
   client = new djs.Client({ intents: [djs.GatewayIntentBits.Guilds] });
   client.once(djs.Events.ClientReady, (c) => {
     ready = true;
     console.log(`[bot] Přihlášen jako ${c.user.tag}`);
+    ensurePanel().catch((e) => console.error('[bot] fronta v Discordu:', e.message));
   });
+  client.on(djs.Events.InteractionCreate, (i) => onInteraction(i).catch((e) => console.error('[bot] interakce:', e.message)));
   client.on('error', (e) => console.error('[bot]', e.message));
   await client.login(config.discord.botToken);
 }
@@ -43,9 +48,148 @@ async function announce(text) {
   } catch (e) { console.error('[bot] announce', e.message); }
 }
 
-async function notifyReadyCheck(userIds) {
-  await Promise.all(userIds.map((id) => dm(id,
-    `🔔 **Hra nalezena!** Máš ${config.timers.readyCheck} s na přijetí: ${config.baseUrl}`)));
+// ───────────── fronta v textové roomce "queue" ─────────────
+const linkRow = (label, url) => new (D().ActionRowBuilder)().addComponents(
+  new djs.ButtonBuilder().setLabel(label).setStyle(djs.ButtonStyle.Link).setURL(url));
+const esc = (s) => String(s).replace(/([\\*_~`|>#\[\]()-])/g, '\\$1');
+
+// Zpráva s aktuální frontou a tlačítky rolí
+function panelPayload() {
+  const { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } = D();
+  const snap = game().queueSnapshot();
+  const filled = snap.entries.filter((e) => e.slot).length;
+  const embed = new EmbedBuilder()
+    .setColor(0xB9A3FA)
+    .setTitle(`Fronta  ${filled}/10`)
+    .setDescription('Vyber roli tlačítkem. Hrají první dva na každé roli, ostatní čekají.')
+    .addFields(config.roles.map((r) => {
+      const playing = snap.entries.filter((e) => e.slot === r);
+      const waiting = snap.entries.filter((e) => e.role === r && !e.slot);
+      const lines = playing.map((e) => esc(e.user.username));
+      if (waiting.length) lines.push(`*+${waiting.length} čeká*`);
+      return { name: `${LABEL[r]}  ${playing.length}/2`, value: lines.join('\n') || '–', inline: true };
+    }))
+    .setFooter({ text: 'Když se najde hra, přijde ti do DM tlačítko Přijmout.' })
+    .setTimestamp();
+  const roles = new ActionRowBuilder().addComponents(config.roles.map((r) => new ButtonBuilder()
+    .setCustomId(`q:join:${r}`).setLabel(LABEL[r]).setStyle(ButtonStyle.Primary)));
+  const rest = new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId('q:leave').setLabel('Odejít z fronty').setStyle(ButtonStyle.Danger),
+    new ButtonBuilder().setLabel('Otevřít web').setStyle(ButtonStyle.Link).setURL(config.baseUrl),
+  );
+  return { embeds: [embed], components: [roles, rest] };
+}
+
+// Roomka: DISCORD_QUEUE_CHANNEL_ID, jinak textová roomka "queue" (nebo první, která má "queue" v názvu)
+async function queueChannel() {
+  const guild = await getGuild();
+  if (!guild) return null;
+  if (config.discord.queueChannelId) return guild.channels.fetch(config.discord.queueChannelId).catch(() => null);
+  const text = [...(await guild.channels.fetch()).values()].filter((c) => c?.type === djs.ChannelType.GuildText);
+  return text.find((c) => c.name.toLowerCase() === 'queue') || text.find((c) => c.name.toLowerCase().includes('queue')) || null;
+}
+
+let panel = null;          // zpráva s frontou (upravuje se, neposílá se znovu)
+async function ensurePanel() {
+  const ch = await queueChannel();
+  if (!ch) { console.log('[bot] Textová roomka "queue" nenalezena – fronta přes Discord je vypnutá.'); return; }
+  const saved = JSON.parse(db.getSetting('queue_panel') || 'null');
+  if (saved?.channelId === ch.id) panel = await ch.messages.fetch(saved.messageId).catch(() => null);
+  if (panel) await panel.edit(panelPayload());
+  else {
+    panel = await ch.send(panelPayload());
+    db.setSetting('queue_panel', JSON.stringify({ channelId: ch.id, messageId: panel.id }));
+  }
+  console.log(`[bot] Fronta přes Discord: #${ch.name}`);
+}
+
+// Změna fronty → upravit zprávu (nejvýš jednou za 1,5 s kvůli limitům Discordu)
+let panelTimer = null;
+function queueChanged() {
+  if (!ready || !panel || panelTimer) return;
+  panelTimer = setTimeout(async () => {
+    panelTimer = null;
+    try {
+      await panel.edit(panelPayload());
+    } catch (e) {
+      if (e.code === 10008) { panel = null; ensurePanel().catch(() => {}); } // zpráva smazaná → nová
+      else console.error('[bot] fronta v Discordu:', e.message);
+    }
+  }, 1500);
+}
+
+const eph = () => ({ flags: D().MessageFlags.Ephemeral });
+
+async function onInteraction(i) {
+  if (!i.isButton()) return;
+  const [kind, action, arg] = i.customId.split(':');
+
+  if (kind === 'q') {
+    if (!db.prepare('SELECT 1 FROM users WHERE id = ?').get(i.user.id)) {
+      return i.reply({ ...eph(), content: 'Nejdřív se jednou přihlas na webu přes Discord a v profilu si nastav hlavní EUNE účet a roli.',
+        components: [linkRow('Otevřít web', config.baseUrl)] });
+    }
+    if (action === 'leave') {
+      return i.reply({ ...eph(), content: game().leaveQueue(i.user.id) ? 'Odešel jsi z fronty.' : 'Ve frontě nejsi.' });
+    }
+    if (action === 'join') {
+      try {
+        game().joinQueue(i.user.id, arg, 'discord');
+      } catch (e) {
+        const profile = /profilu/.test(e.message);
+        return i.reply({ ...eph(), content: e.message,
+          components: profile ? [linkRow('Upravit profil', `${config.baseUrl}/#/profile/${i.user.id}/edit`)] : [] });
+      }
+      const entries = game().queueSnapshot().entries;
+      const me = entries.find((e) => e.user.id === i.user.id);
+      if (!me) return i.reply({ ...eph(), content: '🔔 Hra nalezena! Potvrzení ti přišlo do DM.' });
+      const waitPos = entries.filter((e) => e.role === me.role && !e.slot).findIndex((e) => e.user.id === i.user.id) + 1;
+      return i.reply({ ...eph(),
+        content: `Jsi ve frontě na **${LABEL[me.role]}**${me.slot ? '' : ` (čekáš, ${waitPos}. na řadě)`}. Až se najde hra, přijde ti DM s tlačítkem Přijmout.` });
+    }
+  }
+
+  // tlačítka v DM s potvrzením hry
+  if (kind === 'rc') {
+    try {
+      game().respondReady(i.user.id, arg, action === 'accept');
+    } catch (e) {
+      readyMsgs.delete(i.user.id);
+      return i.update({ content: `Hra nalezena – ${e.message}`, components: [] });
+    }
+    // když potvrzení tímhle skončilo, zprávu už upravil readyDone
+    if (action === 'accept' && readyMsgs.has(i.user.id)) return i.update({ content: '✅ Přijato – čekáme na ostatní…', components: [] });
+    return i.deferUpdate();
+  }
+}
+
+// ───────────── potvrzení hry v DM ─────────────
+const readyMsgs = new Map();     // userId → DM s tlačítky aktuálního potvrzení
+
+async function notifyReadyCheck(userIds, rcId) {
+  if (!ready || !config.discord.sendDMs) return;
+  const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = D();
+  await Promise.all(userIds.filter((id) => /^\d+$/.test(id)).map(async (id) => {
+    try {
+      const row = new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId(`rc:accept:${rcId}`).setLabel('Přijmout').setStyle(ButtonStyle.Success),
+        new ButtonBuilder().setCustomId(`rc:decline:${rcId}`).setLabel('Odmítnout').setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder().setLabel('Otevřít web').setStyle(ButtonStyle.Link).setURL(config.baseUrl),
+      );
+      const u = await client.users.fetch(id);
+      const msg = await u.send({ content: `🔔 **Hra nalezena!** Máš ${config.timers.readyCheck} s na přijetí.`, components: [row] });
+      readyMsgs.set(id, msg);
+    } catch { /* uživatel má zavřené DM */ }
+  }));
+}
+
+// Potvrzení pro hráče skončilo → tlačítka z DM pryč
+function readyDone(userId, payload) {
+  const msg = readyMsgs.get(userId);
+  if (!msg) return;
+  readyMsgs.delete(userId);
+  const text = payload.success ? `✅ **Všichni přijali** – draft začíná: ${config.baseUrl}` : `❌ ${payload.message}`;
+  msg.edit({ content: text, components: [] }).catch(() => {});
 }
 
 // teams = { BLUE: [discordId...], RED: [...] }
@@ -106,4 +250,8 @@ async function stop() {
   if (client) await client.destroy().catch(() => {});
 }
 
-module.exports = { start, stop, dm, announce, notifyReadyCheck, createMatchVoice, deleteMatchVoice };
+module.exports = {
+  start, stop, dm, announce, notifyReadyCheck, readyDone, queueChanged, createMatchVoice, deleteMatchVoice,
+  // pro testy bez skutečného Discordu
+  _test: { panelPayload, onInteraction, readyMsgs, fake(c) { client = c; ready = true; D(); }, setPanel(p) { panel = p; } },
+};
