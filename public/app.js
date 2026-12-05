@@ -705,7 +705,7 @@
             ${d.isMe && !d.accounts.some((a) => a.is_main) ? '<p class="hint">Hlavní účet musí být EUNE.</p>' : ''}
           </div>
           ${roles ? `<div class="card"><div class="card-head"><h2>Role</h2></div>${roles}</div>` : ''}
-          ${champs ? `<div class="card"><div class="card-head"><h2>Championi</h2></div>${champs}</div>` : ''}
+          ${champs ? `<div class="card"><div class="card-head"><h2>Champions</h2></div>${champs}</div>` : ''}
         </div>
       </div>`;
 
@@ -873,7 +873,7 @@
         ${rankHtml}
       </div>
       <div class="sc-sec sc-role">${roleIcon(p.role)}</div>
-      <div class="sc-sec"><span class="sc-label">Soloq championi</span>${soloq}</div>
+      <div class="sc-sec"><span class="sc-label">Soloq champions</span>${soloq}</div>
       <div class="sc-sec"><span class="sc-label">Inhouse – ${ROLE_LABEL[p.role]}${inh.games ? ` <span class="faint">${inh.games} ${plural(inh.games, 'hra', 'hry', 'her')}, ${Math.round((inh.wins / inh.games) * 100)} %</span>` : ''}</span>${inhouse}</div>
     </div>`;
   }
