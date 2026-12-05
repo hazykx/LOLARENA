@@ -17,6 +17,7 @@ const testbots = require('./testbots');
 const { buildTestRofl } = require('./testrofl');
 const { parseRofl } = require('./rofl');
 const cdragon = require('./cdragon');
+const statsLib = require('./stats');
 
 if (config.onRailway && !config.persistentStorage) {
   console.warn('⚠️  Běžíš na Railway bez volume – databáze se při každém redeployi SMAŽE. Připoj volume (např. /data).');
@@ -227,9 +228,11 @@ app.get('/api/users/:id', wrap((req) => {
   return {
     user: { id: u.id, username: u.username, avatar: u.avatar, elo: u.elo, wins: u.wins, losses: u.losses, created_at: u.created_at },
     rank: u.wins + u.losses > 0 ? rank : null,
-    accounts: getAccounts(u.id), stats, roles, champions, history, isMe,
+    accounts: getAccounts(u.id), stats, agg: statsLib.playerStats(u.id), roles, champions, history, isMe,
   };
 }));
+
+app.get('/api/stats', wrap(() => ({ players: statsLib.allPlayerStats() })));
 
 app.get('/api/leaderboard', wrap(() => ({
   players: db.prepare(`SELECT id, username, avatar, elo, wins, losses FROM users WHERE wins + losses > 0

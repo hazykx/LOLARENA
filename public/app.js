@@ -67,6 +67,9 @@
   const statusChip = (s) => `<span class="chip-s ${STATUS[s]?.[1] || 'off'}">${STATUS[s]?.[0] || esc(s)}</span>`;
   const delta = (n) => `<span class="${n >= 0 ? 'plus' : 'minus'}">${n >= 0 ? '+' : '−'}${Math.abs(n)}</span>`;
   const profileHref = (id) => `#/profile/${encodeURIComponent(id)}`;
+  const fmtNum = (n, d = 1) => (n == null || !Number.isFinite(n) ? '–' : n.toLocaleString('cs-CZ', { minimumFractionDigits: d, maximumFractionDigits: d }));
+  const plural = (n, one, few, many) => (n === 1 ? one : n >= 2 && n <= 4 ? few : many);
+  const fmtPct = (n) => (n == null || !Number.isFinite(n) ? '–' : `${Math.round(n * 100)} %`);
 
   function hue(seed) {
     let h = 2166136261;
@@ -142,7 +145,7 @@
     if (r.name !== 'home') S.seen = null;
     document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === r.name));
     window.scrollTo(0, 0);
-    const views = { home: viewHome, draft: viewDraft, match: viewMatch, profile: viewProfile, leaderboard: viewLeaderboard, matches: viewMatches, admin: viewAdmin };
+    const views = { home: viewHome, draft: viewDraft, match: viewMatch, profile: viewProfile, leaderboard: viewLeaderboard, stats: viewStats, matches: viewMatches, admin: viewAdmin };
     (views[r.name] || viewHome)(r.id);
     renderDock();
   }
@@ -439,6 +442,42 @@
     };
     const rows = S.config.roles.map((r) => `<div class="mrow">${mp(players.find((p) => p.team === 'BLUE' && p.role === r), 'left')}
       <div class="mid">${roleIcon(r)}</div>${mp(players.find((p) => p.team === 'RED' && p.role === r), 'right')}</div>`).join('');
+    // Scoreboard: K/D/A – Damage – CS/min – Vision/min – KP%
+    const duration = done ? m.duration : pending?.duration;
+    const hasScore = duration > 0 && players.some((p) => statsOf(p)?.kills != null);
+    const scoreboard = () => {
+      const min = duration / 60;
+      const all = players.map((p) => ({ p, s: statsOf(p) || {} }));
+      const maxDmg = Math.max(1, ...all.map((x) => x.s.damage || 0));
+      const winner = done ? m.winner : pending?.winner;
+      const team = (side) => {
+        const list = S.config.roles.map((r) => all.find((x) => x.p.team === side && x.p.role === r)).filter(Boolean);
+        const sum = (k) => list.reduce((a, x) => a + (x.s[k] || 0), 0);
+        const tk = sum('kills');
+        const res = winner === side ? '<span class="chip-s ok">Výhra</span>' : '<span class="chip-s off">Prohra</span>';
+        const rowsHtml = list.map(({ p, s }) => {
+          const u = { id: p.user_id, username: p.username, avatar: p.avatar };
+          const elo = done && p.elo_after != null ? `<td class="num elo">${delta(p.elo_after - p.elo_before)}</td>` : '';
+          return `<tr class="${S.me && p.user_id === S.me.id ? 'me' : ''}">
+            <td class="pl"><a class="who" href="${profileHref(p.user_id)}">${s.champion ? champIcon(s.champion, 36) : avatar(u, 36)}
+              <div style="min-width:0"><div class="nm">${esc(p.username)}${p.is_captain ? ` <span class="crown" title="Kapitán">${IC.crown}</span>` : ''}</div>
+              <div class="meta">${roleIcon(p.role, 'xs')}${esc(champName(s.champion))}</div></div></a></td>
+            <td class="num kda">${s.kills} <span class="faint">/</span> <span class="bad">${s.deaths}</span> <span class="faint">/</span> ${s.assists}</td>
+            <td class="num"><div class="dmg"><span>${(s.damage || 0).toLocaleString('cs-CZ')}</span><span class="dbar"><i style="width:${Math.round(((s.damage || 0) / maxDmg) * 100)}%"></i></span></div></td>
+            <td class="num" title="${s.cs} CS">${fmtNum(s.cs / min)}</td>
+            <td class="num" title="Vision score ${s.vision}">${fmtNum(s.vision / min, 2)}</td>
+            <td class="num">${fmtPct(tk ? (s.kills + s.assists) / tk : null)}</td>${elo}</tr>`;
+        }).join('');
+        return `<table class="sb ${side.toLowerCase()}">
+          <colgroup><col><col class="c-kda"><col class="c-dmg"><col class="c-n"><col class="c-n"><col class="c-n">${done ? '<col class="c-elo">' : ''}</colgroup>
+          <thead><tr><th class="pl"><div class="th-team"><span class="side">${sideName(side)}</span>${res}${v.myTeam === side ? '<span class="chip-s">Tvůj tým</span>' : ''}
+            <span class="faint tot" title="Kills / deaths / assists týmu">${tk} / ${sum('deaths')} / ${sum('assists')}</span></div></th>
+            <th class="num">K / D / A</th><th class="num">Damage</th><th class="num">CS/min</th><th class="num">Vision/min</th><th class="num">KP</th>${done ? '<th class="num">Elo</th>' : ''}</tr></thead>
+          <tbody>${rowsHtml}</tbody></table>`;
+      };
+      return `<div class="card sb-card">${team('BLUE')}${team('RED')}</div>`;
+    };
+
     const th = (side, pos) => {
       let res = '';
       if (done) res = m.winner === side ? '<span class="chip-s ok">Výhra</span>' : '<span class="chip-s off">Prohra</span>';
@@ -490,7 +529,7 @@
       <div class="stack">
         ${status}
         ${testRofl}
-        <div class="vs"><div class="vs-head">${th('BLUE', 'left')}<span></span>${th('RED', 'right')}</div><div class="rows">${rows}</div></div>
+        ${hasScore ? scoreboard() : `<div class="vs"><div class="vs-head">${th('BLUE', 'left')}<span></span>${th('RED', 'right')}</div><div class="rows">${rows}</div></div>`}
         ${upload}
       </div>`;
 
@@ -537,7 +576,7 @@
     const u = d.user; const s = d.stats;
     const games = u.wins + u.losses;
     const wr = games ? Math.round((u.wins / games) * 100) : null;
-    const kda = s.games ? ((s.kills + s.assists) / Math.max(1, s.deaths)).toFixed(2) : '–';
+    const a = d.agg;
 
     const accounts = d.accounts.map((a) => `<div class="acc${a.is_main ? ' main' : ''}">
         <span class="reg">${esc(a.region)}</span>
@@ -568,10 +607,11 @@
         <div class="pelo"><b>${u.elo}</b><span>elo</span></div></div>
       <div class="strip">
         <div><b>${games}</b><span>Zápasy</span></div>
-        <div><b><span class="ok">${u.wins}</span><span class="faint"> / </span><span class="bad">${u.losses}</span></b><span>Výhry / prohry</span></div>
-        <div><b>${wr != null ? `${wr} %` : '–'}</b><span>Winrate</span></div>
-        <div><b>${kda}</b><span>KDA</span></div>
-        <div><b>${s.cs ? Math.round(s.cs) : '–'}</b><span>Ø CS</span></div>
+        <div><b>${wr != null ? `${wr} %` : '–'}</b><span><span class="ok">${u.wins}</span> ${plural(u.wins, 'výhra', 'výhry', 'výher')}, <span class="bad">${u.losses}</span> ${plural(u.losses, 'prohra', 'prohry', 'proher')}</span></div>
+        <div><b>${a ? fmtNum(a.kda, 2) : '–'}</b><span>KDA${a ? `, Ø ${fmtNum(a.kills)} / ${fmtNum(a.deaths)} / ${fmtNum(a.assists)}` : ''}</span></div>
+        <div><b>${a ? fmtNum(a.csm) : '–'}</b><span>CS/min</span></div>
+        <div><b>${a ? fmtNum(a.dpm, 0) : '–'}</b><span>Damage/min</span></div>
+        <div><b>${a ? fmtPct(a.kp) : '–'}</b><span>KP</span></div>
       </div>
       <div class="cols">
         <div class="card"><div class="card-head"><h2>Historie</h2></div>
@@ -691,6 +731,45 @@
     }).join('');
     app.innerHTML = `<h1 class="page-title">Žebříček</h1>
       <div class="card">${rows ? `<div class="list">${rows}</div>` : '<div class="empty">Zatím nikdo nedohrál zápas</div>'}</div>`;
+  }
+
+  // ─────────── STATISTIKY ───────────
+  const STAT_COLS = [
+    { key: 'games', label: 'Hry', fmt: (n) => n },
+    { key: 'winrate', label: 'Winrate', fmt: fmtPct },
+    { key: 'kills', label: 'Kills', fmt: (n) => fmtNum(n) },
+    { key: 'deaths', label: 'Deaths', fmt: (n) => fmtNum(n) },
+    { key: 'assists', label: 'Assists', fmt: (n) => fmtNum(n) },
+    { key: 'kda', label: 'KDA', fmt: (n) => fmtNum(n, 2) },
+    { key: 'csm', label: 'CS/min', fmt: (n) => fmtNum(n) },
+    { key: 'dpm', label: 'Damage/min', fmt: (n) => fmtNum(n, 0) },
+    { key: 'kp', label: 'KP', fmt: fmtPct },
+  ];
+  let statsSort = { key: 'games', dir: -1 };
+  let statsRows = [];
+
+  async function viewStats() {
+    statsRows = (await api('/api/stats')).players;
+    renderStats();
+  }
+
+  function renderStats() {
+    const { key, dir } = statsSort;
+    const val = (p) => (p[key] == null ? -Infinity : p[key]);
+    const rows = [...statsRows].sort((x, y) => (val(x) - val(y)) * dir || y.games - x.games);
+    app.innerHTML = `<div class="page-head"><h1>Statistiky</h1><span class="faint small">Kills, deaths a assists jsou průměr na hru</span></div>
+      <div class="card table-card">${rows.length ? `<table class="stbl">
+        <thead><tr><th class="pl">Hráč</th>${STAT_COLS.map((c) => `<th class="num"><button class="sort${c.key === key ? ' on' : ''}" data-sort="${c.key}">${c.label}${c.key === key ? (dir < 0 ? ' ↓' : ' ↑') : ''}</button></th>`).join('')}</tr></thead>
+        <tbody>${rows.map((p) => `<tr class="${S.me && p.id === S.me.id ? 'me' : ''}">
+          <td class="pl"><a class="who" href="${profileHref(p.id)}">${avatar(p, 28)}<span class="nm">${esc(p.username)}</span></a></td>
+          ${STAT_COLS.map((c) => `<td class="num${c.key === key ? ' on' : ''}">${c.fmt(p[c.key])}</td>`).join('')}</tr>`).join('')}</tbody>
+      </table>` : '<div class="empty">Zatím žádné dohrané zápasy</div>'}</div>`;
+    app.querySelectorAll('[data-sort]').forEach((b) => {
+      b.onclick = () => {
+        statsSort = statsSort.key === b.dataset.sort ? { key: b.dataset.sort, dir: -statsSort.dir } : { key: b.dataset.sort, dir: -1 };
+        renderStats();
+      };
+    });
   }
 
   async function viewMatches() {
