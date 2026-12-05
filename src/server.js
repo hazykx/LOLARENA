@@ -16,6 +16,7 @@ const SqliteStore = require('./session-store');
 const testbots = require('./testbots');
 const { buildTestRofl } = require('./testrofl');
 const { parseRofl } = require('./rofl');
+const cdragon = require('./cdragon');
 
 if (config.onRailway && !config.persistentStorage) {
   console.warn('⚠️  Běžíš na Railway bez volume – databáze se při každém redeployi SMAŽE. Připoj volume (např. /data).');
@@ -49,6 +50,7 @@ const sessionMiddleware = session({
 app.use(sessionMiddleware);
 app.use(express.json());
 app.use(express.static(path.join(__dirname, '..', 'public')));
+app.get(/^\/cdn\/(.+)$/, cdragon.handler);   // ikony z CommunityDragonu (s cache)
 io.engine.use(sessionMiddleware);
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 150 * 1024 * 1024 } });

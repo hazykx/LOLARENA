@@ -9,15 +9,10 @@
 
   // ─────────── ikony ───────────
   const svg = (inner) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${inner}</svg>`;
-  const FRAME = '<rect class="fr" x="3.5" y="3.5" width="17" height="17" rx="4"/>';
-  const ROLE_SVG = {
-    TOP: `${FRAME}<path d="M7.5 16.5v-9h9"/>`,
-    JUNGLE: `${FRAME}<path d="M12 7c-2.6 2.4-3.4 5.2-1.6 9M12 7c2.6 2.4 3.4 5.2 1.6 9M12 10.5v6"/>`,
-    MID: `${FRAME}<path d="M7.5 16.5l9-9"/>`,
-    ADC: `${FRAME}<path d="M7.5 16.5h9v-9"/>`,
-    SUPPORT: `${FRAME}<path d="M12 7.5l3.8 1.4v3c0 2.3-1.6 3.9-3.8 4.6-2.2-.7-3.8-2.3-3.8-4.6v-3z"/>`,
-  };
-  const roleIcon = (r, cls = '') => `<span class="ri ${cls}" title="${ROLE_LABEL[r] || r}" aria-label="${ROLE_LABEL[r] || r}">${svg(ROLE_SVG[r] || FRAME)}</span>`;
+  // Ikony rolí z CommunityDragonu (přes /cdn s cache), barví se přes CSS masku
+  const POSITION = { TOP: 'top', JUNGLE: 'jungle', MID: 'middle', ADC: 'bottom', SUPPORT: 'utility' };
+  const RIOT_POSITION = { TOP: 'TOP', JUNGLE: 'JUNGLE', MIDDLE: 'MID', BOTTOM: 'ADC', UTILITY: 'SUPPORT' };
+  const roleIcon = (r, cls = '') => `<span class="ri ${cls}" role="img" title="${ROLE_LABEL[r] || r}" aria-label="${ROLE_LABEL[r] || r}" style="--icon:url(/cdn/position/${POSITION[r] || 'top'}.svg)"></span>`;
   const IC = {
     crown: svg('<path d="M4.5 17.5h15M5.5 14.5 4.5 7.5l5 3.5L12 5.5l2.5 5.5 5-3.5-1 7z"/>'),
     copy: svg('<rect x="8.5" y="8.5" width="11" height="11" rx="2.5"/><path d="M15.5 8.5V6.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/>'),
@@ -30,6 +25,21 @@
     voice: svg('<path d="M4.5 14v-2a7.5 7.5 0 0 1 15 0v2"/><rect x="3.5" y="13" width="4" height="6.5" rx="1.5"/><rect x="16.5" y="13" width="4" height="6.5" rx="1.5"/>'),
     upload: svg('<path d="M12 16V5M7 10l5-5 5 5M5 19h14"/>'),
   };
+
+  // Championi: alias z replaye (např. MonkeyKing) → { id, name } z CommunityDragonu
+  const normChamp = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  let CHAMPS = null;
+  async function loadChampions() {
+    try {
+      const r = await fetch('/cdn/champions.json');
+      if (!r.ok) return;
+      const m = new Map();
+      for (const c of await r.json()) { m.set(normChamp(c.alias), c); m.set(normChamp(c.name), c); }
+      CHAMPS = m;
+    } catch { /* bez ikon championů */ }
+  }
+  const champ = (alias) => CHAMPS?.get(normChamp(alias)) || null;
+  const champName = (alias) => champ(alias)?.name || alias || '';
 
   const S = {
     me: null, accounts: [], status: null, config: null, queue: null, timeOffset: 0, seen: null,
@@ -60,6 +70,12 @@
     if (u?.avatar) return `<img class="av" src="${esc(u.avatar)}" width="${size}" height="${size}" alt="">`;
     const h = hue(u?.id || u?.username);
     return `<span class="av" style="width:${size}px;height:${size}px;font-size:${Math.round(size * 0.42)}px;background:hsl(${h} 20% 21%);color:hsl(${h} 70% 82%)">${esc((u?.username || '?')[0].toUpperCase())}</span>`;
+  }
+
+  function champIcon(alias, size = 32) {
+    const c = champ(alias);
+    if (!c) return `<span class="champ ph" style="width:${size}px;height:${size}px">${esc((alias || '?')[0])}</span>`;
+    return `<img class="champ" src="/cdn/champion/${c.id}.png" width="${size}" height="${size}" alt="${esc(c.name)}" title="${esc(c.name)}" loading="lazy">`;
   }
 
   function ring(deadline, total, size, stroke, fs) {
@@ -408,9 +424,10 @@
       if (!p) return `<div class="mp ${pos}"></div>`;
       const s = statsOf(p);
       const u = { id: p.user_id, username: p.username, avatar: p.avatar };
-      const meta = s && s.kills != null ? `${esc(s.champion || '')} <span class="faint">${s.kills}/${s.deaths}/${s.assists}</span>` : esc(p.riot_id || '');
+      const hasStats = s && s.kills != null;
+      const meta = hasStats ? `${esc(champName(s.champion))} <span class="faint">${s.kills}/${s.deaths}/${s.assists}</span>` : esc(p.riot_id || '');
       const end = done && p.elo_after != null ? `<span class="end">${delta(p.elo_after - p.elo_before)}</span>` : `<span class="end plain">${p.current_elo}</span>`;
-      return `<a class="mp ${pos}" href="${profileHref(p.user_id)}">${avatar(u, 38)}
+      return `<a class="mp ${pos}" href="${profileHref(p.user_id)}">${hasStats && s.champion ? champIcon(s.champion, 40) : avatar(u, 38)}
         <div class="who"><div class="nm">${esc(p.username)}${p.is_captain ? `<span class="crown" title="Kapitán">${IC.crown}</span>` : ''}</div><div class="meta">${meta}</div></div>${end}</a>`;
     };
     const rows = S.config.roles.map((r) => `<div class="mrow">${mp(players.find((p) => p.team === 'BLUE' && p.role === r), 'left')}
@@ -526,16 +543,16 @@
     const history = d.history.map((h) => {
       const cls = h.status === 'finished' ? (h.win ? 'w' : 'l') : '';
       const end = h.elo_after != null ? delta(h.elo_after - h.elo_before) : statusChip(h.status);
-      return `<a class="hrow ${cls}" href="#/match/${h.id}"><span class="bar"></span>${roleIcon(h.role)}
-        <div style="min-width:0"><div class="nm">${esc(h.champion || ROLE_LABEL[h.role])}${h.is_captain ? ` <span class="crown" title="Kapitán">${IC.crown}</span>` : ''}</div>
-        <div class="meta">#${h.id}, ${fmtDate(h.created_at)}</div></div>
+      return `<a class="hrow ${cls}" href="#/match/${h.id}"><span class="bar"></span>${h.champion ? champIcon(h.champion, 36) : roleIcon(h.role)}
+        <div style="min-width:0"><div class="nm">${esc(h.champion ? champName(h.champion) : ROLE_LABEL[h.role])}${h.is_captain ? ` <span class="crown" title="Kapitán">${IC.crown}</span>` : ''}</div>
+        <div class="meta">${roleIcon(h.role, 'xs')}#${h.id}, ${fmtDate(h.created_at)}</div></div>
         <span class="kda">${h.kills != null ? `${h.kills}/${h.deaths}/${h.assists}` : ''}</span><span class="end">${end}</span></a>`;
     }).join('');
 
     const pct = (w, g) => Math.round((w / g) * 100);
     const roles = d.roles.map((r) => `<div class="srow">${roleIcon(r.role)}<span>${ROLE_LABEL[r.role]}</span>
       <span class="v">${r.games}×</span><span class="wrbar"><i style="width:${pct(r.wins, r.games)}%"></i></span><span class="v" style="margin-left:0;width:36px;text-align:right">${pct(r.wins, r.games)} %</span></div>`).join('');
-    const champs = d.champions.map((c) => `<div class="srow"><span class="nm">${esc(c.champion)}</span>
+    const champs = d.champions.map((c) => `<div class="srow">${champIcon(c.champion, 26)}<span class="nm">${esc(champName(c.champion))}</span>
       <span class="v">${c.games}×</span><span class="wrbar"><i style="width:${pct(c.wins, c.games)}%"></i></span><span class="v" style="margin-left:0;width:36px;text-align:right">${pct(c.wins, c.games)} %</span></div>`).join('');
 
     app.innerHTML = `
@@ -642,7 +659,8 @@
             <span class="faint small">${esc(file.name)}, verze ${esc(r.gameVersion || '?')}, ${fmtDur(r.gameLength * 1000)}</span></div>
           <table class="tbl"><thead><tr><th>Strana</th><th>Hráč</th><th>Pozice</th><th>Champion</th><th class="num">KDA</th><th class="num">CS</th><th class="num">Dmg</th><th class="num">Vision</th></tr></thead><tbody>
           ${r.players.map((p) => `<tr><td>${sideChip(p.team)}</td><td>${esc(p.gameName)}<span class="faint">#${esc(p.tagLine)}</span>${p.win ? ' <span class="chip-s ok">Výhra</span>' : ''}</td>
-            <td class="muted">${esc(p.position || '–')}</td><td>${esc(p.champion)}</td><td class="num">${p.kills}/${p.deaths}/${p.assists}</td>
+            <td>${RIOT_POSITION[p.position] ? roleIcon(RIOT_POSITION[p.position]) : '<span class="faint">–</span>'}</td>
+            <td><span class="cell-champ">${champIcon(p.champion, 26)}${esc(champName(p.champion))}</span></td><td class="num">${p.kills}/${p.deaths}/${p.assists}</td>
             <td class="num">${p.cs}</td><td class="num">${p.damage.toLocaleString('cs-CZ')}</td><td class="num">${p.vision}</td></tr>`).join('')}
           </tbody></table></div>`;
       } catch (e) { $('#chk-status').textContent = ''; toast(e.message, 'error'); }
@@ -743,8 +761,10 @@
 
   // ─────────── start ───────────
   (async () => {
+    const champs = loadChampions();
     S.config = await api('/api/config');
     await refreshMe();
+    await Promise.race([champs, new Promise((r) => setTimeout(r, 2500))]);
     if (new URLSearchParams(location.search).get('error') === 'oauth') toast('Přihlášení přes Discord se nezdařilo', 'error');
     if (S.status?.draft && route().name === 'home') location.hash = `#/draft/${S.status.draft}`;
     render();
