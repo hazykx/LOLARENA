@@ -504,7 +504,7 @@ button.prole.missing { border-color: rgba(240, 199, 94, .5); color: var(--warn);
 .sc-rank span { font-size: 12px; color: var(--muted); }
 .sc-sec { padding: 10px 14px 12px; }
 .sc-label { display: block; margin-bottom: 8px; font-size: 12px; color: var(--muted); }
-.sc-role { display: flex; justify-content: center; padding: 6px 14px 4px; }
+.sc-role { display: flex; justify-content: center; padding: 6px 0 0; }
 .sc-role .ri { width: 28px; height: 28px; color: var(--accent); }
 .sc-champ { display: flex; align-items: center; gap: 10px; padding: 5px 0; }
 .sc-champ .nm { flex: 1; font-size: 13px; font-weight: 600; }

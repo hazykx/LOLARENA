@@ -937,9 +937,9 @@
       <div class="sc-top">
         <a href="${profileHref(p.user.id)}" class="sc-who">${avatar(p.user, 64)}<span class="nm">${esc(p.user.username)}</span></a>
         ${a ? `<a class="sc-rid" href="${esc(opggProfile(a))}" target="_blank" rel="noopener" title="Profil na OP.GG">${esc(a.game_name)}<span class="faint">#${esc(a.tag_line)}</span>${IC.ext}</a>` : ''}
+        <div class="sc-role">${roleIcon(p.role)}</div>
         ${rankHtml}
       </div>
-      <div class="sc-sec sc-role">${roleIcon(p.role)}</div>
       <div class="sc-sec"><span class="sc-label">Soloq champions</span>${soloq}</div>
       <div class="sc-sec"><span class="sc-label">Inhouse – ${ROLE_LABEL[p.role]}${inh.games ? ` <span class="faint">${inh.games} ${plural(inh.games, 'hra', 'hry', 'her')}, ${Math.round((inh.wins / inh.games) * 100)} %</span>` : ''}</span>${inhouse}</div>
     </div>`;
@@ -1156,14 +1156,15 @@
 
   // ─────────── STATISTIKY ───────────
   const STAT_COLS = [
-    { key: 'games', label: 'Hry', fmt: (n) => n },
+    { key: 'games', label: 'Games', fmt: (n) => n },
     { key: 'winrate', label: 'Winrate', fmt: fmtPct },
     { key: 'kills', label: 'Kills', fmt: (n) => fmtNum(n) },
     { key: 'deaths', label: 'Deaths', fmt: (n) => fmtNum(n) },
     { key: 'assists', label: 'Assists', fmt: (n) => fmtNum(n) },
     { key: 'kda', label: 'KDA', fmt: (n) => fmtNum(n, 2) },
-    { key: 'csm', label: 'CS/min', fmt: (n) => fmtNum(n) },
-    { key: 'dpm', label: 'Damage/min', fmt: (n) => fmtNum(n, 0) },
+    { key: 'csm', label: 'CS', fmt: (n) => fmtNum(n) },
+    { key: 'dpm', label: 'DPM', fmt: (n) => fmtNum(n, 0) },
+    { key: 'vpm', label: 'Vision', fmt: (n) => fmtNum(n, 2) },
     { key: 'kp', label: 'KP', fmt: fmtPct },
   ];
   let statsSort = { key: 'games', dir: -1 };
@@ -1178,7 +1179,7 @@
     const { key, dir } = statsSort;
     const val = (p) => (p[key] == null ? -Infinity : p[key]);
     const rows = [...statsRows].sort((x, y) => (val(x) - val(y)) * dir || y.games - x.games);
-    app.innerHTML = `<div class="page-head"><h1>Statistiky</h1><span class="faint small">Kills, deaths a assists jsou průměr na hru</span></div>
+    app.innerHTML = `<div class="page-head"><h1>Statistiky</h1><span class="faint small">Kills, deaths a assists jsou průměr na hru, CS, DPM a Vision za minutu</span></div>
       <div class="card table-card">${rows.length ? `<table class="stbl">
         <colgroup><col class="c-pl">${STAT_COLS.map(() => '<col>').join('')}</colgroup>
         <thead><tr><th class="pl">Hráč</th>${STAT_COLS.map((c) => `<th class="num"><button class="sort${c.key === key ? ' on' : ''}" data-sort="${c.key}"><span class="arr" aria-hidden="true">${c.key === key ? (dir < 0 ? '↓' : '↑') : ''}</span>${c.label}</button></th>`).join('')}</tr></thead>
