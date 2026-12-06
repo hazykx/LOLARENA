@@ -1239,7 +1239,7 @@
     const { key, dir } = statsSort;
     const val = (p) => (p[key] == null ? -Infinity : p[key]);
     const rows = [...statsRows].sort((x, y) => (val(x) - val(y)) * dir || y.games - x.games);
-    app.innerHTML = `<div class="page-head"><h1>Statistiky</h1><span class="faint small">Kills, deaths a assists jsou průměr na hru, CS, DPM a Vision za minutu</span></div>
+    app.innerHTML = `<div class="page-head"><h1>Statistiky</h1></div>
       <div class="card table-card">${rows.length ? `<table class="stbl">
         <colgroup><col class="c-pl">${STAT_COLS.map(() => '<col>').join('')}</colgroup>
         <thead><tr><th class="pl">Hráč</th>${STAT_COLS.map((c) => `<th class="num"><button class="sort${c.key === key ? ' on' : ''}" data-sort="${c.key}"><span class="arr" aria-hidden="true">${c.key === key ? (dir < 0 ? '↓' : '↑') : ''}</span>${c.label}</button></th>`).join('')}</tr></thead>
