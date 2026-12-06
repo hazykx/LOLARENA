@@ -39,8 +39,18 @@ function set(userId, { type, minutes, reason }, byId) {
   return get(userId);
 }
 
+// Automatická pauza (např. za opuštění zápasu). Nezkrátí delší pauzu ani ban od admina.
+function extendPause(userId, minutes, reason) {
+  const cur = get(userId);
+  const until = Date.now() + minutes * 60000;
+  if (cur && (cur.type === 'ban' || cur.until >= until)) return cur;
+  db.prepare('UPDATE users SET ban_permanent = 0, ban_until = ?, ban_reason = ?, ban_by = NULL, ban_at = ? WHERE id = ?')
+    .run(until, reason, Date.now(), userId);
+  return get(userId);
+}
+
 function clear(userId) {
   db.prepare('UPDATE users SET ban_permanent = 0, ban_until = NULL, ban_reason = NULL, ban_by = NULL, ban_at = NULL WHERE id = ?').run(userId);
 }
 
-module.exports = { active, get, message, set, clear };
+module.exports = { active, get, message, set, clear, extendPause };

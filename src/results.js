@@ -5,6 +5,7 @@ const config = require('./config');
 const bot = require('./bot');
 const game = require('./game');
 const { parseRofl } = require('./rofl');
+const bans = require('./bans');
 
 const httpErr = (status, message) => Object.assign(new Error(message), { status });
 const norm = (s) => String(s || '').toLowerCase().replace(/\s+/g, '');
@@ -119,7 +120,7 @@ function recomputeElo() {
         const after = Math.max(0, leaver.elo - d);
         upP.run(null, leaver.elo, after, m.id, leaver.user_id);
         elo.set(leaver.user_id, after);
-        if (!rec.has(leaver.user_id)) rec.set(leaver.user_id, [0, 0]);
+        if (!rec.has(leaver.user_id)) rec.set(leaver.user_id, [0, 0]);   // do výher/proher se nepočítá
         continue;
       }
       const delta = eloDelta(players.filter((p) => p.team === m.winner), players.filter((p) => p.team !== m.winner));
@@ -285,25 +286,38 @@ function leavePenalty(matchId, userId) {
   return eloDelta(players.filter((p) => p.team !== me.team), players.filter((p) => p.team === me.team));
 }
 
-// Hráč opustí zápas: zápas se zruší pro všechny, on přijde o elo jako za prohru
+// Opuštění zápasu: elo jako za prohru (do výher/proher se nepočítá) + pauza podle počtu opuštění za posledních 24 hodin
+// (1. → 5 min, 2. → 10 min, 3. a další → 30 min). Starší opuštění se nepočítají, po 24 h má hráč čistý stůl.
+const LEAVE_TIMEOUTS = [5, 10, 30];
+const LEAVE_WINDOW = 24 * 3600 * 1000;
+const recentLeaves = (userId) => db.prepare(`SELECT COUNT(*) AS n FROM matches
+  WHERE left_by = ? AND status = 'cancelled' AND finished_at > ?`).get(userId, Date.now() - LEAVE_WINDOW).n;
+function leaveInfo(matchId, userId) {
+  const count = recentLeaves(userId) + 1;
+  return { penalty: leavePenalty(matchId, userId), count, timeout: LEAVE_TIMEOUTS[Math.min(count, LEAVE_TIMEOUTS.length) - 1] };
+}
+
+// Hráč opustí zápas: zápas se zruší pro všechny, on přijde o elo jako za prohru a dostane pauzu
 function leaveMatch(matchId, userId) {
   const m = getMatch(matchId);
   if (!m || m.status !== 'in_progress') throw httpErr(400, 'Opustit jde jen rozehraný zápas před nahráním výsledku.');
   const players = getPlayers(matchId).map((p) => p.user_id);
   if (!players.includes(userId)) throw httpErr(403, 'Nejsi hráč tohoto zápasu.');
-  const penalty = leavePenalty(matchId, userId);
+  const info = leaveInfo(matchId, userId);
   db.prepare(`UPDATE matches SET status = 'cancelled', left_by = ?, finished_at = ?, pending_json = NULL WHERE id = ?`)
     .run(userId, Date.now(), matchId);
   recomputeElo();
+  bans.extendPause(userId, info.timeout, `Opustil jsi zápas (${info.count}. za posledních 24 h).`);
+  game.kick(userId);
   bot.deleteMatchVoice(m.voice_json);
   for (const p of players) {
     if (p !== userId) bot.dm(p, `🚪 ${username(userId)} opustil zápas #${matchId}, zápas je zrušený. Elo se ti nemění. Můžeš se vrátit do fronty: ${config.baseUrl}`);
   }
   game.emitMatchUpdate(matchId);
-  return { penalty };
+  return info;
 }
 
 module.exports = {
-  uploadResult, confirmResult, disputeResult, cancelMatch, voteCancel, cancelVoteState, leaveMatch, leavePenalty,
+  uploadResult, confirmResult, disputeResult, cancelMatch, voteCancel, cancelVoteState, leaveMatch, leavePenalty, leaveInfo,
   adminSetWinner, adminReplaceRofl, adminDeleteMatch, recomputeElo,
 };

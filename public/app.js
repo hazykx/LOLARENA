@@ -618,7 +618,7 @@
           <button class="btn ghost" id="leave">Opustit zápas</button></div></div>`;
     } else if (cv) {
       cancelCard = `<div class="card status-card cancel-vote"><div><h2>Problém se zápasem?</h2>
-        <p>Navrhni zrušení s důvodem, nebo zápas opusť. Kdo zápas opustí, přijde o elo, jako by prohrál.</p></div>
+        <p>Navrhni zrušení s důvodem, nebo zápas opusť. Kdo zápas opustí, přijde o elo jako za prohru a má pauzu od hraní.</p></div>
         <div class="acts"><button class="btn ghost" id="cv-propose">Zrušit zápas</button><button class="btn danger" id="leave">Opustit zápas</button></div></div>`;
     }
 
@@ -669,14 +669,16 @@
         return sendVote(true, reason);
       },
     });
+    const li = m.leaveInfo;
     if ($('#leave')) $('#leave').onclick = () => openDialog({
       title: 'Opustit zápas',
-      body: `Zápas se zruší pro všechny a ty přijdeš o <b>${m.leavePenalty} elo</b>, jako bys ho prohrál. Ostatním se elo nezmění.`,
-      confirmLabel: `Opustit zápas (−${m.leavePenalty} elo)`,
+      body: `Zápas se zruší pro všechny. Ty přijdeš o <b>${li.penalty} elo</b> (jako za prohru) a budeš mít <b>${li.timeout} min pauzu</b> od hraní.
+        Je to tvoje ${li.count}. opuštění za posledních 24 hodin${li.count < 3 ? ', další pauza bude delší' : ''}. Ostatním se elo nezmění.`,
+      confirmLabel: `Opustit zápas (−${li.penalty} elo)`,
       danger: true,
       onSubmit: async () => {
         const r = await api(`/api/matches/${id}/leave`, { method: 'POST' });
-        toast(`Opustil jsi zápas (−${r.penalty} elo)`, 'success');
+        toast(`Opustil jsi zápas: −${r.penalty} elo a ${r.timeout} min pauza`, 'success');
         refreshMe(); viewMatch(id);
       },
     });
