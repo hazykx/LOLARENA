@@ -47,20 +47,11 @@ function cleanup() {
     WHERE p.user_id LIKE 'bot-%'`).all();
 
   db.transaction(() => {
-    const undo = db.prepare('UPDATE users SET elo = elo - ?, wins = wins - ?, losses = losses - ? WHERE id = ?');
-    for (const m of matches) {
-      if (m.status === 'finished') {
-        const real = db.prepare(`SELECT * FROM match_players WHERE match_id = ? AND user_id NOT LIKE 'bot-%'`).all(m.id);
-        for (const p of real) {
-          if (p.elo_after == null) continue;
-          undo.run(p.elo_after - p.elo_before, p.win ? 1 : 0, p.win ? 0 : 1, p.user_id);
-        }
-      }
-      db.prepare('DELETE FROM matches WHERE id = ?').run(m.id);
-    }
+    for (const m of matches) db.prepare('DELETE FROM matches WHERE id = ?').run(m.id);
     db.prepare(`DELETE FROM lol_accounts WHERE user_id LIKE 'bot-%'`).run();
     db.prepare(`DELETE FROM users WHERE id LIKE 'bot-%'`).run();
   })();
+  require('./results').recomputeElo();     // elo hráčů bez zápasů s boty
 
   for (const m of matches) {
     if (!['finished', 'cancelled'].includes(m.status)) bot.deleteMatchVoice(m.voice_json);

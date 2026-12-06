@@ -21,6 +21,22 @@ function uploadResult(matchId, userId, buffer, isAdmin) {
   if (!['in_progress', 'disputed'].includes(m.status)) throw httpErr(400, 'Výsledek tohoto zápasu už byl nahrán.');
   const capSide = m.blue_captain === userId ? 'BLUE' : m.red_captain === userId ? 'RED' : null;
   if (!capSide && !isAdmin) throw httpErr(403, 'Výsledek může nahrát jen kapitán.');
+  const { winner, stats, duration, version, hash } = readRofl(matchId, buffer);
+  if (!isAdmin && capSide !== winner) {
+    throw httpErr(403, `Podle replaye vyhrál ${winner}. Výsledek nahrává kapitán vítězného týmu.`);
+  }
+
+  db.prepare(`UPDATE matches SET status = 'awaiting_confirm', pending_json = ?, rofl_hash = ?, reported_by = ? WHERE id = ?`)
+    .run(JSON.stringify({ winner, duration, version, stats }), hash, userId, matchId);
+
+  bot.dm(captainOf(m, opposite(winner)),
+    `📥 Kapitán soupeře nahrál výsledek zápasu #${matchId} (vítěz ${winner}). Potvrď ho: ${config.baseUrl}/#/match/${matchId}`);
+  game.emitMatchUpdate(matchId);
+  return { winner };
+}
+
+// Přečte replay a ověří, že sedí na hráče a strany zápasu. Vrátí vítěze a statistiky podle user id.
+function readRofl(matchId, buffer) {
   if (!buffer?.length) throw httpErr(400, 'Chybí soubor .rofl.');
 
   const hash = crypto.createHash('sha256').update(buffer).digest('hex');
@@ -59,18 +75,7 @@ function uploadResult(matchId, userId, buffer, isAdmin) {
   }
   const winners = new Set(Object.values(stats).filter((s) => s.win).map((s) => s.team));
   if (winners.size !== 1) throw httpErr(400, 'Z replaye nejde určit vítěze (hra byla nedohraná?).');
-  const winner = [...winners][0];
-  if (!isAdmin && capSide !== winner) {
-    throw httpErr(403, `Podle replaye vyhrál ${winner}. Výsledek nahrává kapitán vítězného týmu.`);
-  }
-
-  db.prepare(`UPDATE matches SET status = 'awaiting_confirm', pending_json = ?, rofl_hash = ?, reported_by = ? WHERE id = ?`)
-    .run(JSON.stringify({ winner, duration: parsed.gameLength, version: parsed.gameVersion, stats }), hash, userId, matchId);
-
-  bot.dm(captainOf(m, opposite(winner)),
-    `📥 Kapitán soupeře nahrál výsledek zápasu #${matchId} (vítěz ${winner}). Potvrď ho: ${config.baseUrl}/#/match/${matchId}`);
-  game.emitMatchUpdate(matchId);
-  return { winner };
+  return { winner: [...winners][0], stats, duration: parsed.gameLength, version: parsed.gameVersion, hash };
 }
 
 function eloDelta(winners, losers) {
@@ -79,28 +84,53 @@ function eloDelta(winners, losers) {
   return Math.max(1, Math.round(config.elo.k * (1 - expected)));
 }
 
+// Zapíše statistiky hráčů (null = bez replaye) a označí zápas jako dohraný; elo se přepočítá zvlášť
+function writeResult(m, winner, stats, duration) {
+  const upP = db.prepare(`UPDATE match_players SET champion=?, kills=?, deaths=?, assists=?, cs=?, gold=?, damage=?, vision=?
+    WHERE match_id=? AND user_id=?`);
+  for (const p of getPlayers(m.id)) {
+    const s = stats?.[p.user_id] || {};
+    upP.run(s.champion || null, s.kills ?? null, s.deaths ?? null, s.assists ?? null, s.cs ?? null, s.gold ?? null,
+      s.damage ?? null, s.vision ?? null, m.id, p.user_id);
+  }
+  db.prepare(`UPDATE matches SET status='finished', winner=?, game_duration=?, finished_at=COALESCE(finished_at, ?), pending_json=NULL,
+    cancel_votes=NULL WHERE id=?`).run(winner, duration || null, Date.now(), m.id);
+}
+
+// Elo a výhry/prohry všech hráčů znovu podle historie dohraných zápasů (v pořadí dohrání).
+// Stejný výsledek jako postupné připisování, jen počítá i se zpětnými opravami a smazanými zápasy.
+function recomputeElo() {
+  db.transaction(() => {
+    const elo = new Map();
+    const rec = new Map();       // user → [wins, losses]
+    const plStmt = db.prepare('SELECT user_id, team FROM match_players WHERE match_id = ?');
+    const upP = db.prepare('UPDATE match_players SET win=?, elo_before=?, elo_after=? WHERE match_id=? AND user_id=?');
+    db.prepare(`UPDATE match_players SET win = NULL, elo_before = NULL, elo_after = NULL
+      WHERE match_id IN (SELECT id FROM matches WHERE status != 'finished')`).run();
+    for (const m of db.prepare(`SELECT id, winner FROM matches WHERE status = 'finished' ORDER BY finished_at, id`).all()) {
+      const players = plStmt.all(m.id).map((p) => ({ ...p, elo: elo.get(p.user_id) ?? config.elo.start }));
+      const delta = eloDelta(players.filter((p) => p.team === m.winner), players.filter((p) => p.team !== m.winner));
+      for (const p of players) {
+        const win = p.team === m.winner;
+        const after = Math.max(0, p.elo + (win ? delta : -delta));
+        upP.run(win ? 1 : 0, p.elo, after, m.id, p.user_id);
+        elo.set(p.user_id, after);
+        const r = rec.get(p.user_id) || [0, 0];
+        r[win ? 0 : 1]++;
+        rec.set(p.user_id, r);
+      }
+    }
+    db.prepare('UPDATE users SET elo = ?, wins = 0, losses = 0').run(config.elo.start);
+    const upU = db.prepare('UPDATE users SET elo = ?, wins = ?, losses = ? WHERE id = ?');
+    for (const [uid, e] of elo) upU.run(e, rec.get(uid)[0], rec.get(uid)[1], uid);
+  })();
+}
+
 function applyResult(m) {
   const pending = JSON.parse(m.pending_json);
   const { winner } = pending;
-  const tx = db.transaction(() => {
-    const eloOf = db.prepare('SELECT elo FROM users WHERE id = ?');
-    const players = getPlayers(m.id).map((p) => ({ ...p, elo: eloOf.get(p.user_id).elo }));
-    const delta = eloDelta(players.filter((p) => p.team === winner), players.filter((p) => p.team !== winner));
-    const upP = db.prepare(`UPDATE match_players SET champion=?, kills=?, deaths=?, assists=?, cs=?, gold=?, damage=?, vision=?,
-      win=?, elo_before=?, elo_after=? WHERE match_id=? AND user_id=?`);
-    const upU = db.prepare('UPDATE users SET elo = ?, wins = wins + ?, losses = losses + ? WHERE id = ?');
-    for (const p of players) {
-      const s = pending.stats[p.user_id] || {};
-      const win = p.team === winner;
-      const after = Math.max(0, p.elo + (win ? delta : -delta));
-      upP.run(s.champion || null, s.kills ?? null, s.deaths ?? null, s.assists ?? null, s.cs ?? null, s.gold ?? null,
-        s.damage ?? null, s.vision ?? null, win ? 1 : 0, p.elo, after, m.id, p.user_id);
-      upU.run(after, win ? 1 : 0, win ? 0 : 1, p.user_id);
-    }
-    db.prepare(`UPDATE matches SET status='finished', winner=?, game_duration=?, finished_at=? WHERE id=?`)
-      .run(winner, pending.duration || null, Date.now(), m.id);
-  });
-  tx();
+  db.transaction(() => writeResult(m, winner, pending.stats, pending.duration))();
+  recomputeElo();
   bot.deleteMatchVoice(m.voice_json);
   bot.announce(`🏆 Zápas **#${m.id}** – vyhrál **${winner}**. ${config.baseUrl}/#/match/${m.id}`);
   game.emitMatchUpdate(m.id);
@@ -130,10 +160,59 @@ function disputeResult(matchId, userId, isAdmin) {
 
 function cancelMatch(matchId) {
   const m = getMatch(matchId);
-  if (!m || ['finished', 'cancelled'].includes(m.status)) throw httpErr(400, 'Zápas nelze zrušit.');
-  db.prepare(`UPDATE matches SET status = 'cancelled', finished_at = ? WHERE id = ?`).run(Date.now(), matchId);
-  bot.deleteMatchVoice(m.voice_json);
+  if (!m || m.status === 'cancelled') throw httpErr(400, 'Zápas nelze zrušit.');
+  db.prepare(`UPDATE matches SET status = 'cancelled', finished_at = COALESCE(finished_at, ?), pending_json = NULL WHERE id = ?`)
+    .run(Date.now(), matchId);
+  if (m.status === 'finished') recomputeElo();      // vrátit elo z tohoto zápasu
+  else bot.deleteMatchVoice(m.voice_json);
   game.emitMatchUpdate(matchId);
+}
+
+// ───────────── admin: opravy zápasů (i dohraných) ─────────────
+const LIVE = ['in_progress', 'awaiting_confirm', 'disputed'];
+function adminMatch(matchId) {
+  const m = getMatch(matchId);
+  if (!m) throw httpErr(404, 'Zápas neexistuje.');
+  return m;
+}
+
+// Jiný vítěz (bez replaye nechá statistiky, jaké jsou)
+function adminSetWinner(matchId, winner) {
+  if (!['BLUE', 'RED'].includes(winner)) throw httpErr(400, 'Vítěz musí být BLUE nebo RED.');
+  const m = adminMatch(matchId);
+  const pending = m.pending_json ? JSON.parse(m.pending_json) : null;
+  db.transaction(() => {
+    if (m.status === 'finished') db.prepare('UPDATE matches SET winner = ? WHERE id = ?').run(winner, m.id);
+    else writeResult(m, winner, pending?.stats || null, pending?.duration || m.game_duration);
+  })();
+  recomputeElo();
+  if (LIVE.includes(m.status)) bot.deleteMatchVoice(m.voice_json);
+  game.emitMatchUpdate(m.id);
+  return { winner };
+}
+
+// Jiný replay: přepíše statistiky, vítěze i délku hry; zápas je hned dohraný (bez potvrzení)
+function adminReplaceRofl(matchId, buffer) {
+  const m = adminMatch(matchId);
+  const r = readRofl(m.id, buffer);
+  db.transaction(() => {
+    writeResult(m, r.winner, r.stats, r.duration);
+    db.prepare('UPDATE matches SET rofl_hash = ? WHERE id = ?').run(r.hash, m.id);
+  })();
+  recomputeElo();
+  if (LIVE.includes(m.status)) bot.deleteMatchVoice(m.voice_json);
+  game.emitMatchUpdate(m.id);
+  return { winner: r.winner };
+}
+
+// Smazat zápas úplně (i se statistikami); elo se přepočítá bez něj
+function adminDeleteMatch(matchId) {
+  const m = adminMatch(matchId);
+  db.prepare('DELETE FROM matches WHERE id = ?').run(m.id);
+  if (m.status === 'finished') recomputeElo();
+  if (LIVE.includes(m.status)) bot.deleteMatchVoice(m.voice_json);
+  game.emitMatchUpdate(m.id);
+  return { ok: true };
 }
 
 // Hlasování hráčů o zrušení zápasu: zruší se, až pro to bude aspoň 3 z každého týmu.
@@ -169,4 +248,7 @@ function voteCancel(matchId, userId, vote) {
   return { cancelled: false, votes: st };
 }
 
-module.exports = { uploadResult, confirmResult, disputeResult, cancelMatch, voteCancel, cancelVoteState };
+module.exports = {
+  uploadResult, confirmResult, disputeResult, cancelMatch, voteCancel, cancelVoteState,
+  adminSetWinner, adminReplaceRofl, adminDeleteMatch, recomputeElo,
+};

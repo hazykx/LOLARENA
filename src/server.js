@@ -410,6 +410,21 @@ app.post('/api/matches/:id/cancel', auth, wrap((req) => {
   return results.cancelMatch(Number(req.params.id));
 }));
 
+// ─────────────── Admin: opravy zápasů (i dohraných) ───────────────
+const adminGuard = (req) => { if (!isAdmin(req.user.id)) throw Object.assign(new Error('Jen pro adminy.'), { status: 403 }); };
+app.post('/api/admin/matches/:id/winner', auth, wrap((req) => {
+  adminGuard(req);
+  return results.adminSetWinner(Number(req.params.id), String(req.body?.winner || '').toUpperCase());
+}));
+app.post('/api/admin/matches/:id/rofl', auth, upload.single('rofl'), wrap((req) => {
+  adminGuard(req);
+  return results.adminReplaceRofl(Number(req.params.id), req.file?.buffer);
+}));
+app.delete('/api/admin/matches/:id', auth, wrap((req) => {
+  adminGuard(req);
+  return results.adminDeleteMatch(Number(req.params.id));
+}));
+
 // ─────────────── Admin: testování ───────────────
 function adminOnly(req, res, next) {
   if (!isAdmin(req.user.id)) return res.status(403).json({ error: 'Jen pro adminy.' });

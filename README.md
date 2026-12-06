@@ -24,6 +24,8 @@ Node.js aplikace (Express + Socket.IO + SQLite + discord.js). Web i bot běží 
   v lobby se ukáže „Živě“ s odkazem na stream; na profilu je odkaz na kanál.
 - **Zrušení zápasu** – během hry (před nahráním výsledku) můžou hráči hlasovat „Zrušit zápas“; zruší se bez změny ela,
   až pro to budou aspoň 3 hráči z každého týmu. Admin může zápas zrušit rovnou.
+- **Admin: úpravy zápasů** – i u dohraného zápasu jde změnit vítěze, nahrát jiný .rofl (přepíše statistiky), zápas zrušit
+  (zůstane v historii bez vlivu na elo) nebo úplně smazat. Elo všech hráčů se pak přepočítá podle opravené historie.
 - **Admin: hráči** – seznam všech registrovaných (online, aktivita, hlavní účet), pauza od hraní na čas nebo ban s důvodem.
   Hráč s trestem vypadne z fronty a nepřidá se do ní (web ani Discord); bot mu pošle DM.
 - **Žebříček** a **seznam zápasů**.

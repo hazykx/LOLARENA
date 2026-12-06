@@ -242,7 +242,8 @@
         <section class="hero">
           <h1>Inhouse 5v5</h1>
           <p>Fronta podle rolí, draft kapitánů a elo po každé hře.</p>
-          <a class="btn lg" href="/auth/discord">Přihlásit přes Discord</a>
+          <div class="hero-acts"><a class="btn lg" href="/auth/discord">Přihlásit přes Discord</a>
+            <a class="btn lg ghost" href="https://discord.gg/MNEpHxCrMu" target="_blank" rel="noopener">Připojit se na Discord server</a></div>
           ${S.config?.devLogin ? '<form id="dev-login"><input class="input" name="name" placeholder="Testovací jméno" required><button class="btn ghost">Dev přihlášení</button></form>' : ''}
         </section>
         <div class="q-head"><h2 class="muted">Právě ve frontě</h2><div class="meter" id="meter"></div></div>
@@ -607,10 +608,24 @@
           ${Array.from({ length: cv.need }, (_, i) => `<i class="${i < cv[s] ? 'on' : ''}"></i>`).join('')}<small>${Math.min(cv[s], cv.need)}/${cv.need}</small></span>`).join('')}</div></div>
         <div class="acts">${cv.mine ? '<button class="btn ghost" id="cv-undo">Vzít hlas zpět</button>' : '<button class="btn danger" id="cv-vote">Zrušit zápas</button>'}</div></div>` : '';
 
+    // Admin: opravy zápasu (i dohraného) – vítěz, jiný replay, zrušení, smazání
+    const fin = m.status === 'finished';
+    const adminCard = v.isAdmin ? `<div class="card admin-edit"><div class="card-head"><h2>Úpravy zápasu</h2><span class="chip-s off">Admin</span></div>
+        <div class="ae-row"><span class="ae-lbl">Vítěz</span>
+          <div class="ae-acts">${['BLUE', 'RED'].map((s) => `<button class="btn sm ${fin && m.winner === s ? `cur ${s.toLowerCase()}` : 'ghost'}" data-winner="${s}" ${fin && m.winner === s ? 'disabled' : ''}>${sideName(s)}</button>`).join('')}</div>
+          <span class="hint">${fin ? 'Statistiky zůstanou, změní se jen výsledek.' : 'Zápas skončí bez replaye.'}</span></div>
+        <div class="ae-row"><span class="ae-lbl">Replay</span>
+          <div class="ae-acts"><label class="btn sm ghost"><input type="file" accept=".rofl" id="ae-rofl" hidden>Nahrát jiný .rofl</label></div>
+          <span class="hint">Přepíše vítěze i statistiky, bez potvrzení soupeřem.</span></div>
+        <div class="ae-row"><span class="ae-lbl">Zápas</span>
+          <div class="ae-acts">${m.status !== 'cancelled' ? '<button class="btn sm ghost" id="ae-cancel">Zrušit</button>' : ''}<button class="btn sm danger" id="ae-delete">Smazat</button></div>
+          <span class="hint">Zrušený zůstane v historii bez vlivu na elo, smazaný zmizí úplně.</span></div>
+        <p class="hint ae-note">Po každé úpravě se elo všech hráčů přepočítá podle opravené historie zápasů.</p></div>` : '';
+
     const meta = [fmtDate(m.created_at), m.duration ? fmtDur(m.duration * 1000) : ''].filter(Boolean).join(', ');
     app.innerHTML = `
       <div class="mhead"><h1>Zápas #${m.id}</h1>${statusChip(m.status)}<span class="faint small">${meta}</span><span class="sp"></span>
-        ${v.isAdmin && !['finished', 'cancelled'].includes(m.status) ? '<button class="btn danger sm" id="cancel">Zrušit zápas</button>' : ''}</div>
+        </div>
       ${lobby}
       ${streamsRow}
       <div class="stack">
@@ -619,6 +634,7 @@
         ${hasScore ? scoreboard() : `<div class="vs"><div class="vs-head">${th('BLUE', 'left')}<span></span>${th('RED', 'right')}</div><div class="rows">${rows}</div></div>`}
         ${upload}
         ${cancelCard}
+        ${adminCard}
       </div>`;
 
     const vote = (yes) => async () => {
@@ -640,7 +656,26 @@
     };
     if ($('#confirm')) $('#confirm').onclick = act(`/api/matches/${id}/confirm`, 'Výsledek potvrzen');
     if ($('#dispute')) $('#dispute').onclick = () => { if (confirm('Rozporovat výsledek? Rozhodne admin.')) act(`/api/matches/${id}/dispute`, 'Výsledek rozporován')(); };
-    if ($('#cancel')) $('#cancel').onclick = () => { if (confirm('Zrušit zápas bez změny ela?')) act(`/api/matches/${id}/cancel`, 'Zápas zrušen')(); };
+    app.querySelectorAll('[data-winner]').forEach((b) => { b.onclick = async () => {
+      if (!confirm(`Nastavit vítěze ${sideName(b.dataset.winner)}? Elo všech hráčů se přepočítá.`)) return;
+      try { await api(`/api/admin/matches/${id}/winner`, { method: 'POST', body: { winner: b.dataset.winner } }); toast(`Vítěz: ${sideName(b.dataset.winner)}`, 'success'); refreshMe(); viewMatch(id); }
+      catch (e) { toast(e.message, 'error'); }
+    }; });
+    if ($('#ae-rofl')) $('#ae-rofl').onchange = async (e) => {
+      const file = e.target.files[0];
+      if (!file || !confirm(`Nahrát ${file.name} místo současného výsledku? Elo všech hráčů se přepočítá.`)) { e.target.value = ''; return; }
+      const fd = new FormData(); fd.append('rofl', file);
+      try { const r = await api(`/api/admin/matches/${id}/rofl`, { method: 'POST', body: fd }); toast(`Replay nahrán, vyhrál ${sideName(r.winner)}`, 'success'); refreshMe(); viewMatch(id); }
+      catch (err) { e.target.value = ''; toast(err.message, 'error'); }
+    };
+    if ($('#ae-cancel')) $('#ae-cancel').onclick = () => {
+      if (confirm(fin ? 'Zrušit dohraný zápas? Zůstane v historii, ale elo a statistiky z něj se vrátí.' : 'Zrušit zápas bez změny ela?')) act(`/api/matches/${id}/cancel`, 'Zápas zrušen')();
+    };
+    if ($('#ae-delete')) $('#ae-delete').onclick = async () => {
+      if (!confirm(`Smazat zápas #${id} úplně, i se statistikami? Tohle nejde vrátit.`)) return;
+      try { await api(`/api/admin/matches/${id}`, { method: 'DELETE' }); toast(`Zápas #${id} smazán`, 'success'); refreshMe(); location.hash = '#/matches'; }
+      catch (e) { toast(e.message, 'error'); }
+    };
 
     const teams = { BLUE: teamOpgg('BLUE'), RED: teamOpgg('RED') };
     app.querySelectorAll('[data-scout]').forEach((b) => { b.onclick = () => openScout(id, b.dataset.scout, teams); });
@@ -1145,7 +1180,8 @@
     const rows = [...statsRows].sort((x, y) => (val(x) - val(y)) * dir || y.games - x.games);
     app.innerHTML = `<div class="page-head"><h1>Statistiky</h1><span class="faint small">Kills, deaths a assists jsou průměr na hru</span></div>
       <div class="card table-card">${rows.length ? `<table class="stbl">
-        <thead><tr><th class="pl">Hráč</th>${STAT_COLS.map((c) => `<th class="num"><button class="sort${c.key === key ? ' on' : ''}" data-sort="${c.key}">${c.label}${c.key === key ? (dir < 0 ? ' ↓' : ' ↑') : ''}</button></th>`).join('')}</tr></thead>
+        <colgroup><col class="c-pl">${STAT_COLS.map(() => '<col>').join('')}</colgroup>
+        <thead><tr><th class="pl">Hráč</th>${STAT_COLS.map((c) => `<th class="num"><button class="sort${c.key === key ? ' on' : ''}" data-sort="${c.key}"><span class="arr" aria-hidden="true">${c.key === key ? (dir < 0 ? '↓' : '↑') : ''}</span>${c.label}</button></th>`).join('')}</tr></thead>
         <tbody>${rows.map((p) => `<tr class="${S.me && p.id === S.me.id ? 'me' : ''}">
           <td class="pl"><a class="who" href="${profileHref(p.id)}">${avatar(p, 28)}<span class="nm">${esc(p.username)}</span></a></td>
           ${STAT_COLS.map((c) => `<td class="num${c.key === key ? ' on' : ''}">${c.fmt(p[c.key])}</td>`).join('')}</tr>`).join('')}</tbody>
