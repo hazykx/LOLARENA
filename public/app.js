@@ -40,17 +40,21 @@
   // Championi: alias z replaye (např. MonkeyKing) → { id, name } z CommunityDragonu
   const normChamp = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
   let CHAMPS = null;
+  let CHAMP_LIST = [];      // podle jména, pro výběr v draftu championů
+  let champsP = null;
   async function loadChampions() {
     try {
       const r = await fetch('/cdn/champions-v2.json');
-      if (!r.ok) return;
+      if (!r.ok) { champsP = null; return; }
       const list = await r.json();
       const m = new Map();
       for (const c of list) m.set(normChamp(c.alias), c);                       // alias z replaye má přednost
       for (const c of list) if (!m.has(normChamp(c.name))) m.set(normChamp(c.name), c);
       CHAMPS = m;
-    } catch { /* bez ikon championů */ }
+      CHAMP_LIST = list.slice().sort((a, b) => a.name.localeCompare(b.name, 'cs'));
+    } catch { champsP = null; /* bez ikon championů */ }
   }
+  const ensureChamps = () => (champsP ||= loadChampions());
   const champ = (alias) => CHAMPS?.get(normChamp(alias)) || null;
   const champName = (alias) => champ(alias)?.name || alias || '';
 
@@ -484,6 +488,193 @@
     box.scrollTop = box.scrollHeight;
   }
 
+  // ─────────── DRAFT CHAMPIONŮ (turnajový draft, za tým banuje a vybírá kapitán) ───────────
+  const cdPhase = (step) => (step < 6 ? '1. fáze banů' : step < 12 ? '1. fáze picků' : step < 16 ? '2. fáze banů' : '2. fáze picků');
+  const cdMySide = () => {
+    const st = S.cd;
+    if (!st || !S.me) return null;
+    return st.captains.BLUE === S.me.id ? 'BLUE' : st.captains.RED === S.me.id ? 'RED' : null;
+  };
+  const cdMyTurn = () => !!(S.cd?.turn && cdMySide() === S.cd.turn.side);
+  function cdTaken(st) {
+    const t = new Set();
+    for (const side of ['BLUE', 'RED']) {
+      for (const c of st.bans[side]) if (c) t.add(c);
+      for (const c of Object.values(st.picks[side])) if (c) t.add(c);
+    }
+    return t;
+  }
+
+  function mountChampDraft(st, players, keepScroll) {
+    S.cd = st; S.cdPlayers = players;
+    if (S.cdMatch !== st.matchId) { S.cdMatch = st.matchId; S.cdSwap = null; S.cdSearch = ''; }
+    const box = $('#cd');
+    if (!box) return;
+    box.innerHTML = `<div class="cd-head" id="cd-head"></div>
+      <div class="cd-bans" id="cd-bans"></div>
+      <div class="cd-body">
+        <div class="cd-team blue" id="cd-BLUE"></div>
+        <div class="cd-center">
+          <input class="input cd-q" id="cd-q" type="search" placeholder="Hledat championa" autocomplete="off" aria-label="Hledat championa" value="${esc(S.cdSearch || '')}">
+          <div class="cg" id="cd-grid"><div class="empty">Načítám championy…</div></div>
+          <div class="cd-lock" id="cd-lock"></div>
+        </div>
+        <div class="cd-team red" id="cd-RED"></div>
+      </div>`;
+    box.onclick = (e) => {
+      const t = e.target.closest('[data-c], [data-slot], [data-lock]');
+      if (!t || t.getAttribute('aria-disabled') === 'true') return;
+      if (t.dataset.c) cdHover(t.dataset.c);
+      else if (t.dataset.slot) cdSlot(t.dataset.side, t.dataset.slot);
+      else cdLock();
+    };
+    const q = $('#cd-q');
+    q.oninput = () => { S.cdSearch = q.value; cdFilter(); };
+    q.onkeydown = (e) => {      // Enter = označit prvního volného championa z hledání
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      const first = [...box.querySelectorAll('.ct:not(.hide):not(.off)')][0];
+      if (first) cdHover(first.dataset.c);
+    };
+    renderChampDraft();
+    ensureChamps().then(() => {
+      const grid = $('#cd-grid');
+      if (!grid || S.cd?.matchId !== st.matchId) return;
+      grid.innerHTML = CHAMP_LIST.map((c) => `<button class="ct" data-c="${esc(c.alias)}" data-n="${esc(normChamp(c.name))}" title="${esc(c.name)}">
+        <img src="/cdn/champion/${c.id}.png" width="56" height="56" alt="" loading="lazy"><span>${esc(c.name)}</span></button>`).join('')
+        || '<div class="empty">Championy se nepodařilo načíst. Obnov stránku.</div>';
+      cdFilter(); renderChampDraft();
+      if (keepScroll) grid.scrollTop = keepScroll;
+    });
+  }
+
+  function cdFilter() {
+    const q = normChamp(S.cdSearch);
+    $('#cd-grid')?.querySelectorAll('.ct').forEach((b) => b.classList.toggle('hide', !!q && !b.dataset.n.includes(q)));
+  }
+
+  function cdHover(alias) {
+    const st = S.cd;
+    if (!cdMyTurn() || cdTaken(st).has(alias)) return;
+    st.hover = alias;
+    renderChampDraft();
+    emit('champ_action', { id: st.matchId, type: 'hover', champ: alias });
+  }
+  function cdLock() {
+    const st = S.cd;
+    if (!cdMyTurn() || !st.hover) return;
+    const b = $('#cd-lock [data-lock]');
+    if (b) b.disabled = true;
+    emit('champ_action', { id: st.matchId, type: 'lock', champ: st.hover }).then((r) => {
+      if (b) b.disabled = false;
+      if (r?.error) return;
+      S.cdSearch = '';            // další krok chce jiného championa
+      const q = $('#cd-q');
+      if (q) { q.value = ''; cdFilter(); }
+    });
+  }
+  // Klik na vlastní slot: prázdný při mém picku = komu vybírám, dva picky po sobě = prohození
+  function cdSlot(side, role) {
+    const st = S.cd;
+    if (cdMySide() !== side) return;
+    if (S.cdSwap) {
+      const a = S.cdSwap;
+      S.cdSwap = null;
+      if (a !== role) emit('champ_action', { id: st.matchId, type: 'swap', a, b: role });
+      renderChampDraft();
+      return;
+    }
+    if (st.picks[side][role]) { S.cdSwap = role; renderChampDraft(); return; }
+    if (st.turn?.type === 'pick' && st.turn.side === side) {
+      st.target = role;
+      renderChampDraft();
+      emit('champ_action', { id: st.matchId, type: 'target', role });
+    }
+  }
+
+  function renderChampDraft() {
+    const st = S.cd;
+    if (!st || !$('#cd')) return;
+    const players = S.cdPlayers || [];
+    const turn = st.turn;
+    const mine = cdMySide();
+    const myTurn = cdMyTurn();
+    const pl = (side, role) => players.find((p) => p.team === side && p.role === role);
+    const cap = (side) => players.find((p) => p.user_id === st.captains[side]);
+
+    let title;
+    if (!turn) title = 'Draft championů je hotový';
+    else if (myTurn) title = turn.type === 'ban' ? 'Zabanuj championa' : `Vyber championa pro ${pl(turn.side, st.target)?.username || 'hráče'}`;
+    else title = `${sideName(turn.side)} ${turn.type === 'ban' ? 'banuje' : 'vybírá'}`;
+    const capBox = (side) => `<div class="cd-cap ${side.toLowerCase()}${turn?.side === side ? ' turn' : ''}">
+      <b>${sideName(side)}</b><span class="faint">Kapitán</span> <span class="nm">${esc(cap(side)?.username || '')}</span></div>`;
+    $('#cd-head').innerHTML = `${capBox('BLUE')}
+      <div class="cd-mid">${turn ? ring(st.deadline, st.duration, 68, 5, 21) : `<div class="done-mark sm">${IC.check}</div>`}
+        <p class="cd-title${turn ? ` ${turn.side.toLowerCase()}` : ''}${myTurn ? ' you' : ''}">${esc(title)}</p>
+        <p class="cd-sub">${turn ? cdPhase(st.step) : ''}</p></div>
+      ${capBox('RED')}`;
+
+    // Bany: 3 + 2 na stranu, u Red zrcadlově (první ban je u okraje jako v klientu)
+    const banRow = (side) => {
+      const list = st.bans[side];
+      const cur = turn?.type === 'ban' && turn.side === side ? list.length : -1;
+      const cell = (i) => {
+        if (i === cur) return `<span class="cb cur" style="--side:var(--${side === 'BLUE' ? 'blue' : 'red'})">${st.hover ? champIcon(st.hover, 44) : ''}</span>`;
+        if (i >= list.length) return '<span class="cb"></span>';
+        if (!list[i]) return '<span class="cb none" title="Bez banu"></span>';
+        return `<span class="cb done" title="Ban: ${esc(champName(list[i]))}">${champIcon(list[i], 44)}</span>`;
+      };
+      return `<div class="cbs ${side.toLowerCase()}"><div class="grp">${[0, 1, 2].map(cell).join('')}</div><div class="grp">${[3, 4].map(cell).join('')}</div></div>`;
+    };
+    $('#cd-bans').innerHTML = `${banRow('BLUE')}<span class="cbs-lbl faint">Bany</span>${banRow('RED')}`;
+
+    for (const side of ['BLUE', 'RED']) {
+      const editable = mine === side;
+      const picks = st.picks[side];
+      const slots = S.config.roles.map((role) => {
+        const p = pl(side, role);
+        const champ = picks[role];
+        const isTarget = turn?.type === 'pick' && turn.side === side && st.target === role;
+        const hov = isTarget && !champ ? st.hover : null;
+        const show = champ || hov;
+        const cls = `cs${isTarget ? ' target' : ''}${hov ? ' hovering' : ''}${editable ? ' can' : ''}${editable && S.cdSwap === role ? ' swapsel' : ''}`;
+        const inner = `<span class="cs-ic">${show ? champIcon(show, 64) : roleIcon(role)}</span>
+          <span class="cs-tx"><span class="cs-pl">${roleIcon(role, 'xs')}<span class="nm">${esc(p?.username || '')}</span>${p?.is_captain ? `<span class="crown" title="Kapitán">${IC.crown}</span>` : ''}</span>
+          <span class="cs-ch">${show ? esc(champName(show)) : isTarget ? 'Vybírá se' : ''}</span></span>`;
+        return editable
+          ? `<button class="${cls}" data-side="${side}" data-slot="${role}" title="${champ ? 'Klikni a pak na jinou roli: prohodí championy' : ''}">${inner}</button>`
+          : `<div class="${cls}">${inner}</div>`;
+      }).join('');
+      const hint = editable && Object.keys(picks).length
+        ? `<p class="cs-hint">${S.cdSwap ? `Klikni na roli, se kterou prohodíš championa ${esc(champName(picks[S.cdSwap]))}.` : 'Klikni na dva svoje picky a prohodíš je.'}</p>` : '';
+      $(`#cd-${side}`).innerHTML = slots + hint;
+      $(`#cd-${side}`).style.setProperty('--side', `var(--${side === 'BLUE' ? 'blue' : 'red'})`);
+    }
+
+    const taken = cdTaken(st);
+    const grid = $('#cd-grid');
+    if (turn) grid.style.setProperty('--side', `var(--${turn.side === 'BLUE' ? 'blue' : 'red'})`);
+    grid.querySelectorAll('.ct').forEach((b) => {
+      const off = taken.has(b.dataset.c);
+      b.classList.toggle('off', off);
+      b.classList.toggle('sel', !!turn && st.hover === b.dataset.c);
+      b.classList.toggle('can', myTurn && !off);
+      b.setAttribute('aria-disabled', String(!myTurn || off));
+    });
+
+    const lock = $('#cd-lock');
+    if (myTurn) {
+      const ban = turn.type === 'ban';
+      lock.innerHTML = `<button class="btn lg${ban ? ' ban' : ''}" data-lock ${st.hover ? '' : 'disabled'}>${st.hover
+        ? `${ban ? 'Zabanovat' : 'Vybrat'} ${esc(champName(st.hover))}` : ban ? 'Vyber championa k banu' : 'Vyber championa'}</button>
+        <p class="hint">${ban ? 'Když čas vyprší, zabanuje se označený champion. Bez označení ban propadne.'
+          : 'Když čas vyprší, vybere se označený champion. Bez označení náhodný.'}</p>`;
+    } else if (turn) {
+      lock.innerHTML = `<p class="hint">${mine ? 'Na řadě je soupeř.' : 'Bany a picky za celý tým dělá kapitán. Domluvte se ve voice.'}</p>`;
+    } else lock.innerHTML = '';
+    tick();
+  }
+
   // ─────────── ZÁPAS ───────────
   async function viewMatch(id, sub) {
     S.matchId = id;
@@ -495,20 +686,34 @@
     const done = m.status === 'finished';
     const pending = m.pending;
     const statsOf = (p) => (done ? p : pending?.stats?.[p.user_id] || null);
+    const cd = m.champDraft;
+    const cdLive = !!(cd && !cd.done && m.status === 'in_progress');
+    const drafted = (p) => (cd?.done ? cd.picks[p.team]?.[p.role] || null : null);
 
     const mp = (p, pos) => {
       if (!p) return `<div class="mp ${pos}"></div>`;
       const s = statsOf(p);
       const u = { id: p.user_id, username: p.username, avatar: p.avatar };
       const hasStats = s && s.kills != null;
-      const meta = hasStats ? `${esc(champName(s.champion))} <span class="faint">${s.kills}/${s.deaths}/${s.assists}</span>` : esc(p.riot_id || '');
+      const dc = drafted(p);
+      const meta = hasStats ? `${esc(champName(s.champion))} <span class="faint">${s.kills}/${s.deaths}/${s.assists}</span>`
+        : dc ? `<span class="dc">${esc(champName(dc))}</span> <span class="faint">${esc(p.riot_id || '')}</span>` : esc(p.riot_id || '');
       const left = m.leftBy?.id === p.user_id;
       const end = (done || left) && p.elo_after != null ? `<span class="end">${delta(p.elo_after - p.elo_before)}</span>` : `<span class="end plain">${p.current_elo}</span>`;
-      return `<a class="mp ${pos}" href="${profileHref(p.user_id)}">${hasStats && s.champion ? champIcon(s.champion, 40) : avatar(u, 38)}
+      return `<a class="mp ${pos}" href="${profileHref(p.user_id)}">${hasStats && s.champion ? champIcon(s.champion, 40) : dc ? champIcon(dc, 40) : avatar(u, 38)}
         <div class="who"><div class="nm">${esc(p.username)}${p.is_captain ? `<span class="crown" title="Kapitán">${IC.crown}</span>` : ''}${left ? '<span class="chip-s bad left-tag">Opustil</span>' : ''}${p.stream ? `<i class="rec" title="Streamuje na ${esc(p.stream.name)}"></i>` : ''}</div><div class="meta">${meta}</div></div>${end}</a>`;
     };
     const rows = S.config.roles.map((r) => `<div class="mrow">${mp(players.find((p) => p.team === 'BLUE' && p.role === r), 'left')}
       <div class="mid">${roleIcon(r)}</div>${mp(players.find((p) => p.team === 'RED' && p.role === r), 'right')}</div>`).join('');
+    // Bany z draftu championů pod týmy
+    const bansStrip = () => {
+      if (!cd?.done) return '';
+      const side = (sd) => `<div class="bs ${sd.toLowerCase()}">${[0, 1, 2, 3, 4].map((i) => {
+        const c = cd.bans[sd][i];
+        return c ? `<span class="cb done sm" title="Ban: ${esc(champName(c))}">${champIcon(c, 30)}</span>` : '<span class="cb none sm" title="Bez banu"></span>';
+      }).join('')}</div>`;
+      return `<div class="bans-strip">${side('BLUE')}<span class="faint">Bany</span>${side('RED')}</div>`;
+    };
     // Scoreboard: K/D/A – Damage – CS/min – Vision/min – KP%
     const duration = done ? m.duration : pending?.duration;
     const hasScore = duration > 0 && players.some((p) => statsOf(p)?.kills != null);
@@ -542,7 +747,7 @@
             <th class="num">K / D / A</th><th class="num">Damage</th><th class="num">CS/min</th><th class="num">Vision/min</th><th class="num">KP</th>${done ? '<th class="num">Elo</th>' : ''}</tr></thead>
           <tbody>${rowsHtml}</tbody></table>`;
       };
-      return `<div class="card sb-card">${team('BLUE')}${team('RED')}</div>`;
+      return `<div class="card sb-card">${team('BLUE')}${team('RED')}${bansStrip()}</div>`;
     };
 
     const teamOpgg = (side) => opggMulti(S.config.roles.map((r) => players.find((p) => p.team === side && p.role === r)?.riot_id));
@@ -571,7 +776,7 @@
           ? `<button class="btn" data-scout="${v.myTeam === 'BLUE' ? 'RED' : 'BLUE'}">${IC.scout}Scout soupeře</button>
              <button class="btn ghost" data-scout="${v.myTeam}">Můj tým</button>`
           : ['BLUE', 'RED'].map((s) => `<button class="btn ghost" data-scout="${s}">${IC.scout}Scout ${sideName(s)}</button>`).join('')}
-          <span class="hint">Lobby zakládá kapitán Blue týmu.</span></div>`;
+          <span class="hint">${cd ? 'Lobby zakládá kapitán Blue týmu, typ hry Blind Pick. Každý si v něm vezme championa z draftu.' : 'Lobby zakládá kapitán Blue týmu.'}</span></div>`;
     }
 
     // Kdo z hráčů právě streamuje (jen během hry)
@@ -602,8 +807,14 @@
       ? `<div class="card status-card"><div><h2>Testovací replay</h2><p>Stáhni ho a nahraj níže.</p></div>
         <div class="acts"><button class="btn ghost" data-test-rofl="BLUE">Vyhrál Blue</button><button class="btn ghost" data-test-rofl="RED">Vyhrál Red</button></div></div>` : '';
 
-    const upload = v.canUpload ? `<label class="drop" id="drop"><input type="file" accept=".rofl" id="rofl" hidden>${IC.upload}
+    const upload = v.canUpload && !cdLive ? `<label class="drop" id="drop"><input type="file" accept=".rofl" id="rofl" hidden>${IC.upload}
       <b>Nahrát replay vítěze</b><span class="muted small">Soubor .rofl stáhneš v klientu v historii zápasů.</span></label><p class="hint" id="upload-status"></p>` : '';
+
+    // Podle replaye hrál někdo jiného championa, než mu kapitán vybral v draftu
+    const mism = m.champMismatch || [];
+    const mismatchCard = mism.length ? `<div class="card status-card warn-card"><div><h2>Jiný champion než v draftu</h2>
+      <p>${mism.map((x) => `<b>${esc(x.username)}</b> hrál ${esc(champName(x.played))} místo ${esc(champName(x.drafted))}.`).join('<br>')}</p>
+      ${m.status === 'awaiting_confirm' ? '<p class="hint">Pokud to nebylo domluvené, kapitán soupeře může výsledek rozporovat.</p>' : ''}</div></div>` : '';
 
     // Hlasování hráčů o zrušení (rozehraný zápas před nahráním výsledku)
     const cv = m.cancelVote;
@@ -637,6 +848,10 @@
         <p class="hint ae-note">Po každé úpravě se elo všech hráčů přepočítá podle opravené historie zápasů.</p></div>` : '';
 
     const meta = [fmtDate(m.created_at), m.duration ? fmtDur(m.duration * 1000) : ''].filter(Boolean).join(', ');
+    const keepScroll = cdLive && S.cd?.matchId === cd.matchId ? $('#cd-grid')?.scrollTop : 0;
+    const board = cdLive ? '<section class="cd" id="cd" aria-label="Draft championů"></section>'
+      : hasScore ? scoreboard()
+        : `<div class="vs"><div class="vs-head">${th('BLUE', 'left')}<span></span>${th('RED', 'right')}</div><div class="rows">${rows}</div>${bansStrip()}</div>`;
     app.innerHTML = `
       <div class="mhead"><h1>Zápas #${m.id}</h1>${statusChip(m.status)}<span class="faint small">${meta}</span><span class="sp"></span>
         </div>
@@ -644,12 +859,16 @@
       ${streamsRow}
       <div class="stack">
         ${status}
-        ${testRofl}
-        ${hasScore ? scoreboard() : `<div class="vs"><div class="vs-head">${th('BLUE', 'left')}<span></span>${th('RED', 'right')}</div><div class="rows">${rows}</div></div>`}
+        ${mismatchCard}
+        ${cdLive ? '' : testRofl}
+        ${board}
         ${upload}
         ${cancelCard}
         ${adminCard}
       </div>`;
+
+    if (cdLive) mountChampDraft(cd, players, keepScroll);
+    else if (S.cd?.matchId === Number(id)) S.cd = null;
 
     const sendVote = async (yes, reason) => {
       const r = await api(`/api/matches/${id}/cancel-vote`, { method: 'POST', body: { vote: yes, reason } });
@@ -1321,6 +1540,19 @@
     refreshMe();
     if (id === S.draftId) setTimeout(() => { if (S.draftId === id) location.hash = `#/match/${matchId}`; }, 2500);
   });
+  socket.on('champ_state', (st) => {
+    syncTime(st.serverNow);
+    const viewing = !!$('#cd') && String(S.matchId) === String(st.matchId);
+    const myTurn = st.turn && S.me && st.captains[st.turn.side] === S.me.id;
+    if (myTurn && S.cdBeep !== `${st.matchId}:${st.step}`) {
+      S.cdBeep = `${st.matchId}:${st.step}`;
+      beep();
+      if (!viewing) toast(`Jsi na řadě v draftu championů, zápas #${st.matchId}`, 'info');
+    }
+    if (!viewing || st.done) return;      // konec draftu přinese match_update
+    S.cd = st;
+    renderChampDraft();
+  });
   socket.on('match_update', ({ id }) => { refreshMe(); if (String(id) === String(S.matchId)) viewMatch(String(id)); });
   socket.on('me_changed', async () => { await refreshMe(); if (route().name === 'home') render(); });
   socket.on('matches_changed', () => { if (route().name === 'home' && S.me) loadLive(); });
@@ -1331,7 +1563,7 @@
 
   // ─────────── start ───────────
   (async () => {
-    const champs = loadChampions();
+    const champs = ensureChamps();
     S.config = await api('/api/config');
     await refreshMe();
     await Promise.race([champs, new Promise((r) => setTimeout(r, 2500))]);

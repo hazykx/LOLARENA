@@ -111,4 +111,19 @@ function handler(req, res) {
   });
 }
 
-module.exports = { handler };
+// Seznam championů pro draft na serveru: [{ id, alias, name }], v paměti na hodinu
+let champCache = null;
+async function champions() {
+  if (champCache && Date.now() - champCache.at < 3600 * 1000) return champCache.list;
+  try {
+    const r = await get('champions-v2.json');
+    const list = JSON.parse(r.body.toString('utf8'));
+    if (list.length) champCache = { at: Date.now(), list };
+  } catch (e) {
+    if (!champCache) throw e;
+    console.warn(`[cdragon] seznam championů: ${e.message}`);
+  }
+  return champCache?.list || [];
+}
+
+module.exports = { handler, champions };

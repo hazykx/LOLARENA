@@ -22,6 +22,7 @@ function uploadResult(matchId, userId, buffer, isAdmin) {
   if (!['in_progress', 'disputed'].includes(m.status)) throw httpErr(400, 'Výsledek tohoto zápasu už byl nahrán.');
   const capSide = m.blue_captain === userId ? 'BLUE' : m.red_captain === userId ? 'RED' : null;
   if (!capSide && !isAdmin) throw httpErr(403, 'Výsledek může nahrát jen kapitán.');
+  if (!isAdmin && !require('./champdraft').isDone(matchId)) throw httpErr(400, 'Nejdřív dokončete draft championů.');
   const { winner, stats, duration, version, hash } = readRofl(matchId, buffer);
   if (!isAdmin && capSide !== winner) {
     throw httpErr(403, `Podle replaye vyhrál ${winner}. Výsledek nahrává kapitán vítězného týmu.`);

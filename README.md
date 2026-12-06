@@ -15,6 +15,12 @@ Node.js aplikace (Express + Socket.IO + SQLite + discord.js). Web i bot běží 
   - 4 kola na přeskáčku: kapitán vybere hráče z role, druhý hráč téže role automaticky připadne soupeři.
   - 30 s na každou volbu, po vypršení se volí náhodně.
   - Chat **pro všechny** a **týmový chat**.
+- **Draft championů** – hned po draftu hráčů, přímo na stránce zápasu. Turnajový draft jako v klientu (tournament draft):
+  6 banů (B R B R B R), 6 picků (B R R B B R), 4 bany (R B R B), 4 picky (R B B R). Jedna hra, bez fearless.
+  - Za celý tým banuje a vybírá **kapitán**; u picku zvolí, pro kterou roli championa bere (jinak první volná), a kdykoli prohodí championy mezi svými hráči.
+  - 30 s na krok (`CHAMP_PICK_SECONDS`). Po vypršení se zamkne označený champion, jinak ban propadne / pick je náhodný.
+  - Lobby v klientu je pak **Blind Pick** a každý si vezme championa z draftu. Výsledek jde nahrát až po dokončení draftu
+    a když replay ukáže jiného championa, než byl v draftu, zápas to u hráče zobrazí.
 - **Zápas** – vygeneruje se název lobby + heslo, bot vytvoří 2 voice roomky (BLUE/RED), pošle hráčům odkazy do DM a zobrazí je i na webu.
 - **Výsledek** – kapitán vítězného týmu nahraje `.rofl`. Web z něj přečte vítěze a statistiky (champion, KDA, CS, gold, damage, vision), zkontroluje, že hráči a strany sedí s draftem. Kapitán poraženého týmu výsledek **potvrdí** (nebo rozporuje → řeší admin). Pak se zapíšou statistiky, přepočítá elo (Elo, K=32, start 1000) a bot smaže voice roomky.
 - **Profil** – 1–3 LoL účty, hlavní musí být EUNE; rank z Riot API, statistiky, role, championi, historie.
@@ -112,7 +118,8 @@ Logy najdeš ve službě → *Deployments → View Logs*. Když tam uvidíš „
 - Spouštěj přes `pm2 start src/server.js --name inhouse` nebo systemd.
 
 ## Omezení (MVP)
-- Fronta, accept a rozběhnuté drafty jsou v paměti – restart/redeploy je zruší (dokončené zápasy, elo a přihlášení zůstávají v DB).
+- Fronta, accept a rozběhnuté drafty hráčů jsou v paměti – restart/redeploy je zruší (dokončené zápasy, elo a přihlášení zůstávají v DB).
+  Draft championů restart přežije, aktuální krok dostane nový čas.
 - Běží jen jako 1 instance (fronta je v paměti procesu).
 - ROFL parser podporuje starý i nový formát replaye, ale je otestovaný na syntetickém souboru – ověř ho na reálném replayi z vaší custom hry.
 
@@ -120,6 +127,7 @@ Logy najdeš ve službě → *Deployments → View Logs*. Když tam uvidíš „
 ```
 src/server.js    HTTP API, Discord OAuth, Socket.IO
 src/game.js      fronta, accept, draft, chat
+src/champdraft.js  draft championů (bany a picky kapitánů)
 src/results.js   nahrání ROFL, potvrzení, elo
 src/rofl.js      parser .rofl
 src/bans.js      pauzy a bany od adminů

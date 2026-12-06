@@ -456,6 +456,8 @@ function finishDraft(d) {
   const matchId = create();
   d.matchId = matchId;
   log(d, `Draft dokončen – zápas #${matchId} vytvořen.`);
+  // hned navazuje draft championů (bany a picky kapitánů)
+  require('./champdraft').start(matchId).catch((e) => console.error('[champdraft] start', e.message));
 
   for (const uid of Object.keys(d.roles)) userState.delete(uid);
   emitDraft(d);

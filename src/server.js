@@ -9,6 +9,7 @@ const { Server } = require('socket.io');
 const config = require('./config');
 const db = require('./db');
 const bot = require('./bot');
+const champdraft = require('./champdraft');
 const game = require('./game');
 const results = require('./results');
 const riot = require('./riot');
@@ -39,6 +40,8 @@ const app = express();
 const server = http.createServer(app);
 const io = new Server(server);
 game.init(io);
+champdraft.init(io);
+champdraft.resume();
 
 app.set('trust proxy', 1);
 app.get('/health', (req, res) => {
@@ -326,6 +329,20 @@ app.get('/api/matches', wrap(() => ({
   recent: db.prepare(`SELECT * FROM matches WHERE status IN ('finished','cancelled') ORDER BY id DESC LIMIT 30`).all().map(matchSummary),
 })));
 
+// Hráči, kteří podle replaye hráli jiného championa, než jim kapitán vybral v draftu
+function champMismatch(m, players, pending) {
+  const picks = champdraft.picksOf(m.id);
+  if (!picks) return [];
+  const norm = (c) => String(c || '').toLowerCase();
+  const out = [];
+  for (const p of players) {
+    const drafted = picks[p.team]?.[p.role];
+    const played = m.status === 'finished' ? p.champion : pending?.stats?.[p.user_id]?.champion;
+    if (drafted && played && norm(drafted) !== norm(played)) out.push({ userId: p.user_id, username: p.username, drafted, played });
+  }
+  return out;
+}
+
 app.get('/api/matches/:id', wrap(async (req) => {
   const m = db.prepare('SELECT * FROM matches WHERE id = ?').get(req.params.id);
   if (!m) throw Object.assign(new Error('Zápas neexistuje.'), { status: 404 });
@@ -361,11 +378,13 @@ app.get('/api/matches/:id', wrap(async (req) => {
       cancelReason: m.status === 'cancelled' && m.cancel_request ? JSON.parse(m.cancel_request).reason : null,
       leftBy: m.left_by ? { id: m.left_by, username: players.find((p) => p.user_id === m.left_by)?.username || m.left_by } : null,
       leaveInfo: me && m.status === 'in_progress' ? results.leaveInfo(m.id, uid) : null,
+      champDraft: champdraft.state(m.id, m),
+      champMismatch: champMismatch(m, players, pending),
     },
     players,
     viewer: {
       isParticipant: !!me, myTeam, captainSide, isAdmin: !!admin,
-      canUpload: ['in_progress', 'disputed'].includes(m.status) && (!!captainSide || !!admin),
+      canUpload: ['in_progress', 'disputed'].includes(m.status) && ((!!captainSide && champdraft.isDone(m.id)) || !!admin),
       canConfirm: m.status === 'awaiting_confirm' && (uid === loserCaptain || !!admin),
     },
   };
@@ -525,6 +544,7 @@ io.on('connection', (socket) => {
   handle('draft_action', ({ id, ...action }) => { game.draftAction(uid, String(id), action); });
   handle('draft_chat', ({ id, channel, text }) => { game.draftChat(uid, String(id), channel, text); });
   handle('match_join', ({ id }) => { socket.join(`match:${Number(id)}`); }, false);
+  handle('champ_action', ({ id, ...a }) => champdraft.action(uid, id, a));
   handle('match_leave', ({ id }) => { socket.leave(`match:${Number(id)}`); }, false);
 
   socket.on('disconnect', () => { if (user) game.onDisconnect(uid); });

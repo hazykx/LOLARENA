@@ -49,6 +49,7 @@ module.exports = {
   timers: {
     readyCheck: Number(process.env.READY_SECONDS) || 60,
     draftPick: Number(process.env.PICK_SECONDS) || 30,
+    champPick: Number(process.env.CHAMP_PICK_SECONDS) || 30,   // draft championů: čas na jeden ban / pick
     disconnectGrace: Number(process.env.DISCONNECT_GRACE_SECONDS) || 60,
   },
 
