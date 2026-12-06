@@ -240,20 +240,36 @@
   }
 
   // ─────────── FRONTA ───────────
+  // Trailer: video se načte až po kliknutí (preload none), do té doby jen náhled
+  const TRAILER_V = 6;
+  const trailerHTML = () => `<div class="trailer" id="trailer">
+      <video preload="none" playsinline poster="/trailer-poster.jpg?v=${TRAILER_V}"><source src="/trailer.mp4?v=${TRAILER_V}" type="video/mp4"></video>
+      <button class="trailer-play" aria-label="Přehrát trailer"><span>${svg('<path d="M8 5.5v13l10.5-6.5z"/>')}</span><small>1:09</small></button></div>`;
+  function bindTrailer() {
+    const box = $('#trailer');
+    if (!box) return;
+    const v = box.querySelector('video');
+    box.querySelector('.trailer-play').onclick = () => { box.classList.add('on'); v.controls = true; v.play().catch(() => {}); };
+  }
+
   function viewHome() {
     if (!S.me) {
       app.innerHTML = `
         <section class="hero">
-          <h1>Inhouse 5v5</h1>
-          <p>Fronta podle rolí, draft kapitánů a elo po každé hře.</p>
-          <div class="hero-acts"><a class="btn lg" href="/auth/discord">Přihlásit přes Discord</a>
-            <a class="btn lg ghost" href="https://discord.gg/MNEpHxCrMu" target="_blank" rel="noopener">Připojit se na Discord server</a></div>
-          ${S.config?.devLogin ? '<form id="dev-login"><input class="input" name="name" placeholder="Testovací jméno" required><button class="btn ghost">Dev přihlášení</button></form>' : ''}
+          <div class="hero-txt">
+            <h1>Inhouse 5v5</h1>
+            <p>Fronta podle rolí, draft kapitánů a elo po každé hře.</p>
+            <div class="hero-acts"><a class="btn lg" href="/auth/discord">Přihlásit přes Discord</a>
+              <a class="btn lg ghost" href="https://discord.gg/MNEpHxCrMu" target="_blank" rel="noopener">Připojit se na Discord server</a></div>
+            ${S.config?.devLogin ? '<form id="dev-login"><input class="input" name="name" placeholder="Testovací jméno" required><button class="btn ghost">Dev přihlášení</button></form>' : ''}
+          </div>
+          ${trailerHTML()}
         </section>
         <div class="q-head"><h2 class="muted">Právě ve frontě</h2><div class="meter" id="meter"></div></div>
         <div class="roles" id="roles"></div>`;
       const f = $('#dev-login');
       if (f) f.onsubmit = (e) => { e.preventDefault(); location.href = `/auth/dev?name=${encodeURIComponent(f.name.value)}`; };
+      bindTrailer();
       renderQueue();
       return;
     }
@@ -261,7 +277,9 @@
       <div class="q-head"><h1>Fronta</h1><div class="meter" id="meter"></div></div>
       <div id="note"></div>
       <div class="roles" id="roles"></div>
-      <div class="live" id="live"></div>`;
+      <div class="live" id="live"></div>
+      <section class="home-trailer"><h2>Jak INHOUSE funguje</h2>${trailerHTML()}</section>`;
+    bindTrailer();
     renderQueue();
     loadLive();
   }

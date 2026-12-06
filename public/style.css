@@ -122,9 +122,26 @@ img { pointer-events: none; }
 .page-title { margin-bottom: 24px; }
 
 /* ── hero (nepřihlášený) ── */
-.hero { padding: 40px 0 56px; }
+.hero { padding: 40px 0 56px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 48px; align-items: center; }
+.hero .hero-txt h1 { font-size: clamp(44px, 5.4vw, 64px); }
 .hero h1 { font-size: clamp(44px, 7vw, 76px); line-height: 0.98; letter-spacing: -0.03em; }
 .hero p { margin: 18px 0 30px; max-width: 40ch; font-size: 17px; color: var(--muted); }
+
+/* trailer */
+.trailer { position: relative; aspect-ratio: 16 / 9; border-radius: 20px; overflow: hidden; background: var(--nav); border: 1px solid var(--line); }
+.trailer video { display: block; width: 100%; height: 100%; object-fit: cover; }
+.trailer-play { position: absolute; inset: 0; display: grid; place-items: center; border: 0; cursor: pointer;
+  background: radial-gradient(closest-side, rgba(16, 17, 20, .62), rgba(16, 17, 20, .38)); color: var(--text); transition: background .2s; }
+.trailer-play:hover { background: radial-gradient(closest-side, rgba(16, 17, 20, .5), rgba(16, 17, 20, .25)); }
+.trailer-play span { width: 84px; height: 84px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: #17131F;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, .45); transition: transform .15s; }
+.trailer-play span .ic { width: 34px; height: 34px; fill: currentColor; stroke: none; margin-left: 4px; }
+.trailer-play small { position: absolute; left: 16px; bottom: 14px; padding: 4px 10px; border-radius: 999px; background: rgba(16, 17, 20, .8);
+  font: 600 13px var(--display); color: var(--text); }
+.trailer-play:hover span { transform: scale(1.06); }
+.trailer.on .trailer-play { display: none; }
+.home-trailer { margin-top: 48px; max-width: 820px; }
+.home-trailer h2 { margin-bottom: 14px; color: var(--muted); }
 .hero form { display: flex; gap: 8px; margin-top: 14px; }
 
 /* ── fronta ── */
@@ -636,6 +653,7 @@ button.opgg { border: 0; background: none; cursor: pointer; font-family: inherit
 }
 /* užší okna: kandidáti na celou šířku, týmy pod nimi */
 @media (max-width: 960px) {
+  .hero { grid-template-columns: 1fr; gap: 32px; padding-top: 24px; }
   .drow { grid-template-columns: 1fr 1fr; grid-template-areas: "mid mid" "a b"; row-gap: 6px; }
   .drow > .mid { grid-area: mid; }
   .drow > .left { grid-area: a; }
