@@ -39,6 +39,20 @@ function fillQueue(adminId) {
   return { added };
 }
 
+// Přidá jednoho bota na zvolenou roli – i když je plná, pak čeká v pořadí (test fronty s víc hráči na roli).
+// Když boti zaplní všech 10 míst, hra začne i bez admina (boti ji odehrají sami, smaže ji „Smazat testovací data“).
+function addBot(role) {
+  if (!config.roles.includes(role)) throw userErr('Neznámá role.');
+  let n = 1;
+  while (!isFree(`bot-${n}`)) n++;
+  const id = ensureBot(n, role);
+  game.joinQueue(id, role);
+  const entries = game.queueSnapshot().entries;
+  const me = entries.find((e) => e.user.id === id);
+  const waiting = me && !me.slot ? entries.filter((e) => e.role === role && !e.slot).findIndex((e) => e.user.id === id) + 1 : 0;
+  return { name: `Bot ${n}`, role, waiting, started: !me };
+}
+
 // Smaže boty a všechny zápasy s nimi. Skutečným hráčům vrátí elo a výhry/prohry z těchto zápasů.
 function cleanup() {
   if (game.anyInGame(game.isBot)) throw userErr('Boti jsou právě v potvrzení hry nebo v draftu. Počkej, až skončí.');
@@ -60,4 +74,4 @@ function cleanup() {
   return { matches: matches.length, queue: removed };
 }
 
-module.exports = { fillQueue, cleanup };
+module.exports = { fillQueue, addBot, cleanup };

@@ -511,6 +511,7 @@ app.post('/api/admin/users/:id/unban', auth, adminOnly, wrap((req) => {
 }));
 
 app.post('/api/admin/bots/fill', auth, adminOnly, wrap((req) => testbots.fillQueue(req.user.id)));
+app.post('/api/admin/bots/add', auth, adminOnly, wrap((req) => testbots.addBot(String(req.body?.role || ''))));
 app.post('/api/admin/bots/cleanup', auth, adminOnly, wrap(() => testbots.cleanup()));
 app.get('/api/admin/matches/:id/test-rofl', auth, adminOnly, (req, res) => {
   const id = Number(req.params.id);

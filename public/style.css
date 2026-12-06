@@ -141,6 +141,7 @@ img { pointer-events: none; }
 .trailer-play:hover span { transform: scale(1.06); }
 .trailer.on .trailer-play { display: none; }
 .home-trailer { margin-top: 48px; max-width: 820px; }
+.bots-one { margin-top: 16px; }
 .home-trailer h2 { margin-bottom: 14px; color: var(--muted); }
 .hero form { display: flex; gap: 8px; margin-top: 14px; }
 

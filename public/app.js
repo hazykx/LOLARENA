@@ -1474,6 +1474,8 @@
           <p class="muted">Připoj se do fronty a volná místa doplň boty. Boti hru přijmou a v draftu volí sami. Ty budeš kapitán.</p>
           <div class="btn-row"><button class="btn" id="bots-fill">Doplnit frontu boty</button>
             <button class="btn danger" id="bots-clean">Smazat testovací data</button></div>
+          <p class="muted bots-one">Přidat jednoho bota na roli. Na plnou roli se zařadí do pořadí, takže jde zkusit víc hráčů na jedné roli.</p>
+          <div class="btn-row">${S.config.roles.map((r) => `<button class="btn sm ghost" data-bot="${r}">${roleIcon(r, 'xs')}${ROLE_LABEL[r]}</button>`).join('')}</div>
         </div>
         <div class="card">
           <div class="card-head"><h2>Riot API</h2>${S.config.riotApi ? '<span class="chip-s ok">Klíč nastavený</span>' : '<span class="chip-s bad">Klíč chybí</span>'}</div>
@@ -1498,6 +1500,12 @@
       try { const r = await api('/api/admin/bots/fill', { method: 'POST' }); toast(r.added ? `Přidáno botů: ${r.added}` : 'Fronta je už plná', 'success'); location.hash = '#/'; }
       catch (e) { toast(e.message, 'error'); }
     };
+    app.querySelectorAll('[data-bot]').forEach((b) => { b.onclick = async () => {
+      try {
+        const r = await api('/api/admin/bots/add', { method: 'POST', body: { role: b.dataset.bot } });
+        toast(r.started ? `${r.name} doplnil hru – začíná potvrzení` : r.waiting ? `${r.name}: ${ROLE_LABEL[r.role]}, ${r.waiting}. v pořadí` : `${r.name} je ve frontě na ${ROLE_LABEL[r.role]}`, 'success');
+      } catch (e) { toast(e.message, 'error'); }
+    }; });
     $('#bots-clean').onclick = async () => {
       if (!confirm('Smazat všechny boty a zápasy s nimi? Hráčům se vrátí elo z těchto zápasů.')) return;
       try { const r = await api('/api/admin/bots/cleanup', { method: 'POST' }); toast(`Smazáno zápasů: ${r.matches}`, 'success'); refreshMe(); }
