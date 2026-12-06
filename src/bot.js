@@ -20,7 +20,8 @@ async function start() {
   client.once(djs.Events.ClientReady, (c) => {
     ready = true;
     console.log(`[bot] Přihlášen jako ${c.user.tag}`);
-    ensurePanel().catch((e) => console.error('[bot] fronta v Discordu:', e.message));
+    ensureEmojis().catch((e) => console.error('[bot] emoji rolí:', e.message))
+      .finally(() => ensurePanel().catch((e) => console.error('[bot] fronta v Discordu:', e.message)));
     clearStaleAlert().catch(() => {});
     selfTestAlert().catch((e) => console.error('[bot] TEST upozornění selhal:', e.message));
   });
@@ -55,31 +56,69 @@ const linkRow = (label, url) => new (D().ActionRowBuilder)().addComponents(
   new djs.ButtonBuilder().setLabel(label).setStyle(djs.ButtonStyle.Link).setURL(url));
 const esc = (s) => String(s).replace(/([\\*_~`|>#\[\]()-])/g, '\\$1');
 
-// Zpráva s aktuální frontou a tlačítky rolí
+// ───────────── emoji rolí (ikony z LoL klientu jako emoji aplikace bota) ─────────────
+// Bot si je při startu sám nahraje mezi své emoji (Discord Developer Portal → Emojis), na serveru nic nepotřebuje.
+const ICON = { TOP: 'top', JUNGLE: 'jungle', MID: 'middle', ADC: 'bottom', SUPPORT: 'utility' };
+const EMO = {};                // role → { id, name }
+const emo = (r) => (EMO[r] ? `<:${EMO[r].name}:${EMO[r].id}>` : '');
+
+async function roleIconPng(role) {
+  const sharp = require('sharp');
+  const r = await require('./cdragon').get(`position/${ICON[role]}.svg`);
+  const svg = r.body.toString('utf8').replace(/fill="#[0-9a-fA-F]{3,8}"/g, 'fill="#B9A3FA"');
+  return sharp(Buffer.from(svg), { density: 600 })
+    .resize(128, 128, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } }).png().toBuffer();
+}
+
+async function ensureEmojis() {
+  const mgr = client.application?.emojis;
+  if (!mgr) return;
+  const have = await mgr.fetch();
+  for (const role of config.roles) {
+    const name = `inh_${role.toLowerCase()}`;
+    let e = [...have.values()].find((x) => x.name === name);
+    if (!e) {
+      try { e = await mgr.create({ attachment: await roleIconPng(role), name }); } catch (err) {
+        console.error(`[bot] emoji ${name}:`, err.message);
+        continue;
+      }
+    }
+    EMO[role] = { id: e.id, name: e.name };
+  }
+  console.log(`[bot] emoji rolí: ${Object.keys(EMO).length}/${config.roles.length}`);
+}
+
+// ───────────── panel fronty (Discord Components V2) ─────────────
+// Karta v barvě webu: počet hráčů s ukazatelem, pod tím řádek pro každou roli s hráči a tlačítkem Hrát.
+const who = (e) => (/^\d+$/.test(e.user.id) ? `<@${e.user.id}>` : esc(e.user.username));
+
 function panelPayload() {
-  const { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } = D();
+  const { ContainerBuilder, ButtonBuilder, ButtonStyle, SeparatorSpacingSize, MessageFlags } = D();
   const snap = game().queueSnapshot();
   const filled = snap.entries.filter((e) => e.slot).length;
-  const embed = new EmbedBuilder()
-    .setColor(0xB9A3FA)
-    .setTitle(`Fronta  ${filled}/10`)
-    .setDescription('Vyber roli tlačítkem. Hrají první dva na každé roli, ostatní čekají.')
-    .addFields(config.roles.map((r) => {
-      const playing = snap.entries.filter((e) => e.slot === r);
-      const waiting = snap.entries.filter((e) => e.role === r && !e.slot);
-      const lines = playing.map((e) => esc(e.user.username));
-      if (waiting.length) lines.push(`*+${waiting.length} čeká*`);
-      return { name: `${LABEL[r]}  ${playing.length}/2`, value: lines.join('\n') || '–', inline: true };
-    }))
-    .setFooter({ text: 'Když se najde hra, přijde ti do DM tlačítko Přijmout.' })
-    .setTimestamp();
-  const roles = new ActionRowBuilder().addComponents(config.roles.map((r) => new ButtonBuilder()
-    .setCustomId(`q:join:${r}`).setLabel(LABEL[r]).setStyle(ButtonStyle.Primary)));
-  const rest = new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId('q:leave').setLabel('Odejít z fronty').setStyle(ButtonStyle.Danger),
-    new ButtonBuilder().setLabel('Otevřít web').setStyle(ButtonStyle.Link).setURL(config.baseUrl),
-  );
-  return { embeds: [embed], components: [roles, rest] };
+  const bar = '🟪'.repeat(filled) + '⬛'.repeat(10 - filled);
+  const card = new ContainerBuilder().setAccentColor(0xB9A3FA)
+    .addTextDisplayComponents((t) => t.setContent(`## Fronta  ${filled}/10\n${bar}`))
+    .addSeparatorComponents((sep) => sep.setSpacing(SeparatorSpacingSize.Small));
+  for (const r of config.roles) {
+    const playing = snap.entries.filter((e) => e.slot === r);
+    const waiting = snap.entries.filter((e) => e.role === r && !e.slot);
+    const full = playing.length >= 2;
+    const names = playing.length ? playing.map(who).join('   ') : '-# volno';
+    const wait = waiting.length ? `\n-# +${waiting.length} čeká v pořadí` : '';
+    const btn = new ButtonBuilder().setCustomId(`q:join:${r}`)
+      .setLabel(full ? 'Čekat' : 'Hrát').setStyle(full ? ButtonStyle.Secondary : ButtonStyle.Primary);
+    card.addSectionComponents((sec) => sec
+      .addTextDisplayComponents((t) => t.setContent(`${emo(r)} **${LABEL[r]}**  ${playing.length}/2\n${names}${wait}`))
+      .setButtonAccessory(btn));
+  }
+  card.addSeparatorComponents((sep) => sep.setSpacing(SeparatorSpacingSize.Small))
+    .addTextDisplayComponents((t) => t.setContent('-# Hrají první dva na každé roli, ostatní čekají v pořadí. Až se najde hra, přijde ti do DM tlačítko Přijmout.'))
+    .addActionRowComponents((row) => row.addComponents(
+      new ButtonBuilder().setCustomId('q:leave').setLabel('Odejít z fronty').setStyle(ButtonStyle.Danger),
+      new ButtonBuilder().setLabel('Otevřít web').setStyle(ButtonStyle.Link).setURL(config.baseUrl),
+    ));
+  return { components: [card], flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } };
 }
 
 // Roomka: DISCORD_QUEUE_CHANNEL_ID, jinak textová roomka "queue" (nebo první, která má "queue" v názvu)
@@ -103,13 +142,21 @@ async function ensurePanel() {
   if (!ch) { console.log('[bot] Textová roomka "queue" nenalezena – fronta přes Discord je vypnutá.'); return; }
   const saved = JSON.parse(db.getSetting('queue_panel') || 'null');
   if (saved?.channelId === ch.id) panel = await ch.messages.fetch(saved.messageId).catch(() => null);
+  if (panel && !panel.flags.has(djs.MessageFlags.IsComponentsV2)) {   // starý vzhled (embed) → smazat a poslat nový
+    await panel.delete().catch(() => {});
+    panel = null;
+  }
   if (panel) await panel.edit(panelPayload());
   else {
     panel = await ch.send(panelPayload());
     db.setSetting('queue_panel', JSON.stringify({ channelId: ch.id, messageId: panel.id }));
   }
   console.log(`[bot] Fronta přes Discord: #${ch.name}`);
-  scheduleRename();
+  // přejmenování podle počtu hráčů (queue-5⁄10) bylo zrušeno – vrátit roomce původní název
+  if (/^queue-\d+⁄10$/.test(ch.name)) {
+    ch.setName('queue').then(() => console.log('[bot] roomka fronty přejmenována zpět na #queue'))
+      .catch((e) => console.error('[bot] přejmenování zpět:', e.message));
+  }
 }
 
 // Změna fronty → upravit zprávu a upozornění (nejvýš jednou za 1,5 s kvůli limitům Discordu)
@@ -127,54 +174,7 @@ function queueChanged() {
       }
     }
     updateAlert().catch((e) => console.error('[bot] upozornění fronty:', e.message));
-    scheduleRename();
   }, 1500);
-}
-
-// ───────────── název roomky podle fronty: queue-5⁄10 ─────────────
-// Discord dovolí přejmenovat roomku jen 2× za 10 minut, takže změny hlídáme sami: když je volno, přejmenuje se
-// hned, jinak až se limit uvolní – vždy na aktuální stav fronty. Textové roomky neumí velká písmena, mezery ani „/“
-// (proto „⁄“, zlomková čára).
-const RENAME_WINDOW = 10 * 60 * 1000;
-const RENAME_MAX = 2;
-let renames = [];            // časy posledních přejmenování
-let renameTimer = null;
-let renaming = false;
-let lastName = null;         // název, který jsme naposledy nastavili (Discord ho může upravit)
-
-function wantedName() {
-  const tpl = config.discord.queueChannelName;
-  if (!tpl) return null;
-  const filled = game().queueSnapshot().entries.filter((e) => e.slot).length;
-  return tpl.replace('{n}', filled);
-}
-
-function scheduleRename() {
-  if (!ready || !panel?.channel || !config.discord.queueChannelName || renameTimer || renaming) return;
-  if (wantedName() === lastName) return;
-  const now = Date.now();
-  renames = renames.filter((t) => now - t < RENAME_WINDOW);
-  const wait = renames.length < RENAME_MAX ? 3000 : RENAME_WINDOW - (now - renames[0]) + 2000;
-  renameTimer = setTimeout(doRename, wait);
-}
-
-async function doRename() {
-  renameTimer = null;
-  const ch = panel?.channel;
-  const name = wantedName();
-  if (!ch || !name || name === lastName) return;
-  renaming = true;
-  renames.push(Date.now());
-  try {
-    await ch.setName(name);
-    lastName = name;
-    console.log(`[bot] roomka fronty: #${ch.name}`);
-  } catch (e) {
-    console.error('[bot] přejmenování roomky fronty:', e.message);
-    if (e.code === 50013) { renaming = false; return; }    // chybí právo Spravovat kanály – dál nezkoušet do další změny
-  }
-  renaming = false;
-  scheduleRename();                                          // fronta se mezitím mohla změnit
 }
 
 // ───────────── upozornění „Připoj se do queue, chybí 1 adc, 1 jng a 1 top“ ─────────────
@@ -201,7 +201,10 @@ async function alertChannel() {
 function alertPayload(missing, filled) {
   const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = D();
   const row = new ActionRowBuilder().addComponents(
-    ...missing.map((x) => new ButtonBuilder().setCustomId(`q:join:${x.role}`).setLabel(`Hrát ${LABEL[x.role]}`).setStyle(ButtonStyle.Success)),
+    ...missing.map((x) => {
+      const b = new ButtonBuilder().setCustomId(`q:join:${x.role}`).setLabel(`Hrát ${LABEL[x.role]}`).setStyle(ButtonStyle.Success);
+      return EMO[x.role] ? b.setEmoji({ id: EMO[x.role].id, name: EMO[x.role].name }) : b;
+    }),
     new ButtonBuilder().setLabel('Otevřít web').setStyle(ButtonStyle.Link).setURL(config.baseUrl),
   );
   return { content: `🔔 **${alertText(missing)}** (${filled}/10)`, components: [row] };
@@ -416,5 +419,5 @@ async function stop() {
 module.exports = {
   start, stop, dm, announce, notifyReadyCheck, _alert: { missingRoles, alertText }, readyDone, queueChanged, createMatchVoice, deleteMatchVoice,
   // pro testy bez skutečného Discordu
-  _test: { panelPayload, onInteraction, readyMsgs, selfTestAlert, wantedName, scheduleRename, renameState: () => ({ renames, lastName, timer: !!renameTimer }), fake(c) { client = c; ready = true; D(); }, setPanel(p) { panel = p; } },
+  _test: { panelPayload, onInteraction, readyMsgs, selfTestAlert, ensureEmojis, ensurePanel, setEmoji(r, e) { EMO[r] = e; }, fake(c) { client = c; ready = true; D(); }, setPanel(p) { panel = p; } },
 };

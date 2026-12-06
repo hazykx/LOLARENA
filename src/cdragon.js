@@ -126,4 +126,4 @@ async function champions() {
   return champCache?.list || [];
 }
 
-module.exports = { handler, champions };
+module.exports = { handler, champions, get };

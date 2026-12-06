@@ -13,8 +13,6 @@ Node.js aplikace (Express + Socket.IO + SQLite + discord.js). Web i bot běží 
 - **Upozornění ve frontě** – od 7 hráčů (`QUEUE_ALERT_AT`) pošle bot do roomky queue „Připoj se do queue, chybí 1 adc, 1 jng a 1 top“
   s tlačítky chybějících rolí. Zpráva se při změně fronty jen upraví a zmizí, když se hra najde nebo fronta klesne. Ping role
   `DISCORD_QUEUE_PING_ROLE_ID` (nebo `here`) nejvýš jednou za `QUEUE_ALERT_COOLDOWN_MINUTES` (10).
-- **Název roomky** – bot přejmenovává roomku s frontou podle počtu hráčů (`queue-5⁄10`, `QUEUE_CHANNEL_NAME`). Discord dovolí
-  jen 2 přejmenování za 10 minut, takže název se může o pár minut zpožďovat (přesný stav je v panelu). Bot potřebuje právo Spravovat kanály.
 - **Draft** – náhodně se vybere role kapitánů (oba kapitáni jsou z ní), los určí, kdo začíná.
   - Kapitán 1 volí **A) první výběr hráče** (→ kapitán 2 volí stranu) nebo **B) stranu** (→ kapitán 2 vybírá prvního hráče).
   - 4 kola na přeskáčku: kapitán vybere hráče z role, druhý hráč téže role automaticky připadne soupeři.
