@@ -51,6 +51,11 @@ Node.js aplikace (Express + Socket.IO + SQLite + discord.js). Web i bot běží 
   (zůstane v historii bez vlivu na elo) nebo úplně smazat. Elo všech hráčů se pak přepočítá podle opravené historie.
 - **Admin: hráči** – seznam všech registrovaných (online, aktivita, hlavní účet), pauza od hraní na čas nebo ban s důvodem.
   Hráč s trestem vypadne z fronty a nepřidá se do ní (web ani Discord); bot mu pošle DM.
+- **Admin: elo hráčů** – u hráče tlačítko **Elo**: přičíst / odečíst, nastavit přesnou hodnotu nebo **reset** na startovní elo, s důvodem
+  (hráč ho dostane do DM). Úprava se zapíše do historie ela (tabulka `elo_adjustments`), takže vydrží každý přepočet a jde ji vrátit.
+  Hráč ji vidí v historii na profilu.
+- **Admin: opuštění zápasu** – v okně Elo (nebo na stránce zápasu) jde opuštění **odpustit**: hráč dostane elo zpátky, zruší se mu
+  automatická pauza za opuštění a opuštění se nepočítá do dalších pauz. Samotnou pauzu (i adminovi) zruší **Zrušit pauzu** v seznamu hráčů.
 - **Žebříček** a **seznam zápasů**.
 
 ## Nastavení Discordu

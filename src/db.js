@@ -93,6 +93,20 @@ CREATE TABLE IF NOT EXISTS stream_links (
   PRIMARY KEY (user_id, platform)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_stream_channel ON stream_links(platform, channel_id);
+
+-- Ruční úpravy ela od admina. Elo se počítá přehráním historie, úpravy jsou její součástí (v čase, kdy vznikly).
+CREATE TABLE IF NOT EXISTS elo_adjustments (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind        TEXT NOT NULL,                -- 'delta' = přičíst/odečíst, 'set' = nastavit (i reset)
+  amount      INTEGER NOT NULL,
+  reason      TEXT,
+  by          TEXT,
+  at          INTEGER NOT NULL,
+  elo_before  INTEGER,                      -- doplní přepočet ela
+  elo_after   INTEGER
+);
+CREATE INDEX IF NOT EXISTS ix_elo_adj_user ON elo_adjustments(user_id);
 `);
 
 // Migrace: sloupce přidané v novějších verzích
@@ -123,6 +137,8 @@ addColumn('matches', 'champ_draft_json', 'TEXT'); // draft championů (bany a pi
 addColumn('matches', 'elo_rules', 'INTEGER');       // 2 = elo i za výkon (zápasy od zavedení), jinak jen výsledek
 addColumn('match_players', 'perf', 'REAL');         // hodnocení výkonu 0–10
 addColumn('match_players', 'perf_bonus', 'INTEGER'); // bonus ela za výkon
+addColumn('matches', 'leave_forgiven_at', 'INTEGER');  // admin odpustil opuštění: elo se vrátí, do pauz se nepočítá
+addColumn('matches', 'leave_forgiven_by', 'TEXT');
 db.exec('UPDATE users SET discord_name = username WHERE discord_name IS NULL');
 
 db.getSetting = (key) => db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value ?? null;

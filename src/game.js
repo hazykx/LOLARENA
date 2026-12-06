@@ -534,6 +534,8 @@ function kick(userId) {
   io?.to(userRoom(userId)).emit('me_changed');
 }
 
+const emitMeChanged = (userId) => io?.to(userRoom(userId)).emit('me_changed');
+
 // Kdo má otevřený web (socket v místnosti user:<id>)
 function onlineUserIds() {
   const out = new Set();
@@ -561,7 +563,7 @@ const anyInGame = (pred) => [...userState.keys()].some(pred);
 module.exports = {
   requeue,
   init, joinQueue, leaveQueue, queueSnapshot, broadcastQueue, getUserStatus,
-  respondReady, draftJoin, draftAction, draftChat, emitMatchUpdate, onConnect, onDisconnect,
+  respondReady, draftJoin, draftAction, draftChat, emitMatchUpdate, emitMeChanged, onConnect, onDisconnect,
   userRoom, isInQueue: (uid) => queue.some((e) => e.userId === uid),
   isBot, removeFromQueue, anyInGame, draftUserIds, refreshDrafts, kick, onlineUserIds,
 };

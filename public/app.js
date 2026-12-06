@@ -933,7 +933,8 @@
         ${v.isAdmin && pending ? `<div class="acts"><button class="btn" id="confirm">Potvrdit výhru ${sideName(pending.winner)}</button></div>` : ''}</div>`;
     } else if (m.status === 'cancelled') {
       const lp = m.leftBy && players.find((p) => p.user_id === m.leftBy.id);
-      const why = m.leftBy
+      const why = m.leftBy && m.leaveForgiven ? `${esc(m.leftBy.username)} zápas opustil, admin mu to odpustil. Elo se nikomu nezměnilo.`
+        : m.leftBy
         ? `${esc(m.leftBy.username)} zápas opustil${lp?.elo_after != null ? ` a přišel o ${lp.elo_before - lp.elo_after} elo` : ''}. Ostatním se elo nezměnilo.`
         : m.cancelAuto ? `Zrušen automaticky: ${esc(m.cancelReason)} Elo se nezměnilo. Kdo se připojil, vrátil se do fronty.`
           : m.cancelReason ? `Zrušen hlasováním hráčů: „${esc(m.cancelReason)}“. Elo se nezměnilo.` : 'Elo se nezměnilo.';
@@ -980,6 +981,9 @@
         <div class="ae-row"><span class="ae-lbl">Replay</span>
           <div class="ae-acts"><label class="btn sm ghost"><input type="file" accept=".rofl" id="ae-rofl" hidden>Nahrát jiný .rofl</label></div>
           <span class="hint">Přepíše vítěze i statistiky, bez potvrzení soupeřem.</span></div>
+        ${m.status === 'cancelled' && m.leftBy && !m.leaveForgiven ? `<div class="ae-row"><span class="ae-lbl">Opuštění</span>
+          <div class="ae-acts"><button class="btn sm ghost" id="ae-forgive">Odpustit ${esc(m.leftBy.username)}</button></div>
+          <span class="hint">Vrátí mu elo a zruší pauzu za opuštění.</span></div>` : ''}
         <div class="ae-row"><span class="ae-lbl">Zápas</span>
           <div class="ae-acts">${m.status !== 'cancelled' ? '<button class="btn sm ghost" id="ae-cancel">Zrušit</button>' : ''}<button class="btn sm danger" id="ae-delete">Smazat</button></div>
           <span class="hint">Zrušený zůstane v historii bez vlivu na elo, smazaný zmizí úplně.</span></div>
@@ -1048,6 +1052,11 @@
       try { await api(url, { method: 'POST' }); toast(msg, 'success'); refreshMe(); viewMatch(id); } catch (e) { toast(e.message, 'error'); }
     };
     if ($('#confirm')) $('#confirm').onclick = act(`/api/matches/${id}/confirm`, 'Výsledek potvrzen');
+    if ($('#ae-forgive')) $('#ae-forgive').onclick = async () => {
+      if (!confirm(`Odpustit ${m.leftBy.username} opuštění? Dostane elo zpátky a zruší se mu pauza za opuštění.`)) return;
+      try { const r = await api(`/api/admin/matches/${id}/forgive-leave`, { method: 'POST' }); toast(r.pauseCleared ? 'Odpuštěno, elo vráceno a pauza zrušena' : 'Odpuštěno, elo vráceno', 'success'); refreshMe(); viewMatch(id); }
+      catch (e) { toast(e.message, 'error'); }
+    };
     if ($('#dispute')) $('#dispute').onclick = () => { if (confirm('Rozporovat výsledek? Rozhodne admin.')) act(`/api/matches/${id}/dispute`, 'Výsledek rozporován')(); };
     app.querySelectorAll('[data-winner]').forEach((b) => { b.onclick = async () => {
       if (!confirm(`Nastavit vítěze ${sideName(b.dataset.winner)}? Elo všech hráčů se přepočítá.`)) return;
@@ -1118,12 +1127,19 @@
           <button class="btn bare icon sm" data-del="${a.id}" title="Odebrat" aria-label="Odebrat účet">${IC.x}</button></span>` : ''}
       </div>`).join('') || '<div class="empty">Žádné účty</div>';
 
-    const history = d.history.map((h) => {
-      const cls = h.status === 'finished' ? (h.win ? 'w' : 'l') : h.left_by ? 'l' : '';
+    const adjRow = (a) => `<div class="hrow adj"><span class="bar"></span><span class="adj-ic">${IC.edit}</span>
+        <div style="min-width:0"><div class="nm">${a.kind === 'set' ? 'Elo nastavil admin' : 'Úprava ela od admina'}</div>
+        <div class="meta">${fmtDate(a.at)}${a.reason ? `, ${esc(a.reason)}` : ''}</div></div>
+        <span class="kda"></span><span class="end">${a.elo_before != null ? delta(a.elo_after - a.elo_before) : ''}</span></div>`;
+    const timeline = [...d.history.map((h) => ({ t: h.created_at, h })), ...(d.eloAdjustments || []).map((a) => ({ t: a.at, a }))]
+      .sort((x, y) => y.t - x.t).slice(0, 20);
+    const history = timeline.map(({ h, a }) => {
+      if (a) return adjRow(a);
+      const cls = h.status === 'finished' ? (h.win ? 'w' : 'l') : h.left_by && !h.leave_forgiven_at ? 'l' : '';
       const end = h.elo_after != null ? delta(h.elo_after - h.elo_before) : statusChip(h.status);
       return `<a class="hrow ${cls}" href="#/match/${h.id}"><span class="bar"></span>${h.champion ? champIcon(h.champion, 36) : roleIcon(h.role)}
         <div style="min-width:0"><div class="nm">${esc(h.champion ? champName(h.champion) : ROLE_LABEL[h.role])}${h.is_captain ? ` <span class="crown" title="Kapitán">${IC.crown}</span>` : ''}</div>
-        <div class="meta">${roleIcon(h.role, 'xs')}#${h.id}, ${fmtDate(h.created_at)}${h.left_by ? ', opustil zápas' : ''}</div></div>
+        <div class="meta">${roleIcon(h.role, 'xs')}#${h.id}, ${fmtDate(h.created_at)}${h.left_by ? (h.leave_forgiven_at ? ', opustil zápas (odpuštěno)' : ', opustil zápas') : ''}</div></div>
         <span class="kda">${h.kills != null ? `${h.kills}/${h.deaths}/${h.assists}` : ''}</span><span class="end">${end}</span></a>`;
     }).join('');
 
@@ -1427,9 +1443,10 @@
          ${u.ban.reason ? `<small class="pl-why">${esc(u.ban.reason)}</small>` : ''}`
       : '<span class="faint">–</span>');
     const acts = (u) => {
-      if (u.isAdmin) return '<span class="chip-s off">Admin</span>';
-      if (u.ban) return `<button class="btn sm ghost" data-unban="${esc(u.id)}">Zrušit trest</button>`;
-      return `<button class="btn sm ghost" data-ban="${esc(u.id)}" data-type="pause">Pauza</button><button class="btn sm danger" data-ban="${esc(u.id)}" data-type="ban">Ban</button>`;
+      const elo = `<button class="btn sm ghost" data-elo="${esc(u.id)}">Elo</button>`;
+      if (u.ban) return `${elo}<button class="btn sm ghost" data-unban="${esc(u.id)}">${u.ban.type === 'ban' ? 'Zrušit ban' : 'Zrušit pauzu'}</button>`;
+      if (u.isAdmin) return `${elo}<span class="chip-s off">Admin</span>`;
+      return `${elo}<button class="btn sm ghost" data-ban="${esc(u.id)}" data-type="pause">Pauza</button><button class="btn sm danger" data-ban="${esc(u.id)}" data-type="ban">Ban</button>`;
     };
     list.innerHTML = `<div class="prow head"><span>Hráč</span><span>Hlavní účet</span><span class="num">Elo</span><span>Aktivita</span><span>Trest</span><span></span></div>`
       + rows.map((u) => `<div class="prow${u.ban ? ' banned' : ''}">
@@ -1441,10 +1458,12 @@
         <span class="pl-ban${u.ban ? '' : ' none'}">${ban(u)}</span>
         <span class="pl-acts">${acts(u)}</span></div>`).join('');
     list.querySelectorAll('[data-ban]').forEach((b) => { b.onclick = () => openBan(S.players.find((u) => u.id === b.dataset.ban), b.dataset.type); });
+    list.querySelectorAll('[data-elo]').forEach((b) => { b.onclick = () => openElo(S.players.find((u) => u.id === b.dataset.elo)); });
     list.querySelectorAll('[data-unban]').forEach((b) => { b.onclick = async () => {
       const u = S.players.find((x) => x.id === b.dataset.unban);
-      if (!confirm(`Zrušit trest hráči ${u.username}?`)) return;
-      try { await api(`/api/admin/users/${encodeURIComponent(u.id)}/unban`, { method: 'POST' }); toast('Trest zrušen', 'success'); loadPlayers(); }
+      const what = u.ban?.type === 'ban' ? 'ban' : 'pauzu';
+      if (!confirm(`Zrušit ${what} hráči ${u.username}?`)) return;
+      try { await api(`/api/admin/users/${encodeURIComponent(u.id)}/unban`, { method: 'POST' }); toast(u.ban?.type === 'ban' ? 'Ban zrušen' : 'Pauza zrušena', 'success'); loadPlayers(); }
       catch (e) { toast(e.message, 'error'); }
     }; });
   }
@@ -1483,6 +1502,96 @@
       };
     };
     draw();
+  }
+
+  // Okno Elo: přičíst/odečíst nebo nastavit (reset), odpuštění opuštění zápasu, historie ručních úprav
+  async function openElo(u) {
+    if (!u) return;
+    document.getElementById('edit-root')?.remove();
+    const root = document.createElement('div');
+    root.id = 'edit-root';
+    document.body.appendChild(root);
+    let changed = false;
+    const close = () => { root.remove(); if (changed) loadPlayers(); };
+    let mode = 'delta';
+    let info;
+    const load = async () => { info = await api(`/api/admin/users/${encodeURIComponent(u.id)}/elo`); };
+    try { await load(); } catch (e) { toast(e.message, 'error'); root.remove(); return; }
+    const sign = (n) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0');
+    // co z hodnoty v poli vyjde: { ok, n, after }
+    const calc = (val) => {
+      const cur = info.user.elo;
+      const n = Math.round(Number(val));
+      const ok = String(val).trim() !== '' && Number.isFinite(n) && (mode === 'set' ? n >= 0 && n <= 5000 && n !== cur : n !== 0 && Math.abs(n) <= 2000);
+      return { ok, n, after: ok ? (mode === 'set' ? n : Math.max(0, cur + n)) : null };
+    };
+    const nowHtml = (after) => `<b>${info.user.elo}</b>${after != null ? `<span class="elo-arrow">→</span><b class="elo-new">${after}</b>` : ''}`;
+    const draw = (val = '', reason = '') => {
+      const cur = info.user.elo;
+      const { ok, after } = calc(val);
+      const quick = mode === 'delta'
+        ? [-25, -10, 10, 25].map((d) => `<button type="button" class="rp" data-q="${d}">${sign(d)}</button>`).join('')
+        : `<button type="button" class="rp" data-q="${info.start}">Reset na ${info.start}</button>`;
+      const leaves = info.leaves.map((l) => {
+        const lost = l.elo_before != null && l.elo_after != null ? l.elo_before - l.elo_after : null;
+        return `<div class="el-row"><a href="#/match/${l.id}" class="el-what">Zápas #${l.id}<small>${fmtDate(l.at)}</small></a>
+          ${l.forgiven_at ? `<span class="chip-s ok" title="${esc(l.forgiven_by || '')}">Odpuštěno</span><span></span>`
+            : `<span class="el-d bad">${lost != null ? sign(-lost) : ''}</span><button type="button" class="btn sm ghost" data-forgive="${l.id}">Odpustit</button>`}</div>`;
+      }).join('');
+      const adjs = info.adjustments.map((a) => `<div class="el-row"><span class="el-what">${a.kind === 'set' ? (a.amount === info.start ? 'Reset' : 'Nastaveno') : 'Úprava'}
+          <small>${fmtDate(a.at)}${a.by_name ? `, ${esc(a.by_name)}` : ''}${a.reason ? `, „${esc(a.reason)}“` : ''}</small></span>
+          <span class="el-d">${a.elo_before != null ? `${sign(a.elo_after - a.elo_before)}` : ''}<small>${a.elo_before ?? ''} → ${a.elo_after ?? ''}</small></span>
+          <button type="button" class="btn sm ghost" data-revert="${a.id}">Vrátit</button></div>`).join('');
+      const pause = info.ban && info.ban.type === 'pause' ? `<p class="hint">Má pauzu do ${fmtDate(info.ban.until)}.${info.ban.reason ? ` Důvod: ${esc(info.ban.reason)}` : ''}
+          <button type="button" class="btn bare sm" data-unpause>Zrušit pauzu</button></p>` : '';
+      root.innerHTML = `<div class="overlay" data-backdrop><form class="card edit-box elo-box" id="elo-form" novalidate>
+        <div class="card-head"><h2>Elo hráče ${esc(info.user.username)}</h2><button type="button" class="btn bare icon sm" data-cancel aria-label="Zavřít">${IC.x}</button></div>
+        <div class="elo-now">${nowHtml(after)}</div>
+        <div class="fld"><span>Úprava</span><div class="seg"><button type="button" data-mode="delta" class="${mode === 'delta' ? 'active' : ''}">Přičíst / odečíst</button><button type="button" data-mode="set" class="${mode === 'set' ? 'active' : ''}">Nastavit</button></div></div>
+        <label class="fld"><span>${mode === 'delta' ? 'Kolik elo (záporné číslo odečte)' : 'Nové elo'}</span>
+          <input class="input" name="val" type="number" inputmode="numeric" step="1" ${mode === 'set' ? 'min="0"' : ''} value="${esc(val)}" placeholder="${mode === 'delta' ? 'např. 18 nebo -10' : String(cur)}" autocomplete="off"></label>
+        <div class="dur elo-quick">${quick}</div>
+        <label class="fld"><span>Důvod <small class="faint">nepovinné, hráč ho dostane do DM</small></span><input class="input" name="reason" maxlength="200" autocomplete="off" value="${esc(reason)}"></label>
+        <p class="hint">Úprava se zapíše do historie ela, takže vydrží i přepočet po změně starého zápasu. Vrátit ji jde níž.</p>
+        <div class="btn-row end"><button type="button" class="btn ghost" data-cancel>Zavřít</button><button class="btn" type="submit" id="elo-save" ${ok ? '' : 'disabled'}>Uložit</button></div>
+        ${info.leaves.length ? `<div class="el-sec"><h3>Opuštění zápasů</h3>${pause}${leaves}
+          <p class="hint">Odpustit = hráč dostane elo zpátky, zruší se mu pauza za opuštění a opuštění se nepočítá do dalších pauz.</p></div>` : pause ? `<div class="el-sec">${pause}</div>` : ''}
+        ${adjs ? `<div class="el-sec"><h3>Ruční úpravy</h3>${adjs}</div>` : ''}
+      </form></div>`;
+      const form = root.querySelector('#elo-form');
+      root.querySelector('[data-backdrop]').addEventListener('click', (e) => { if (e.target.hasAttribute('data-backdrop')) close(); });
+      root.querySelectorAll('[data-cancel]').forEach((b) => { b.onclick = close; });
+      root.querySelectorAll('[data-mode]').forEach((b) => { b.onclick = () => { mode = b.dataset.mode; draw('', form.reason.value); }; });
+      root.querySelectorAll('[data-q]').forEach((b) => { b.onclick = () => draw(b.dataset.q, form.reason.value); });
+      form.val.oninput = () => {
+        const c = calc(form.val.value);
+        root.querySelector('.elo-now').innerHTML = nowHtml(c.after);
+        root.querySelector('#elo-save').disabled = !c.ok;
+      };
+      const after2 = async (fn, msg) => {
+        try { await fn(); changed = true; toast(msg, 'success'); await load(); refreshMe(); draw('', ''); } catch (err) { toast(err.message, 'error'); }
+      };
+      root.querySelectorAll('[data-forgive]').forEach((b) => { b.onclick = () => {
+        if (!confirm(`Odpustit ${info.user.username} opuštění zápasu #${b.dataset.forgive}? Dostane elo zpátky a zruší se mu pauza za opuštění.`)) return;
+        after2(() => api(`/api/admin/matches/${b.dataset.forgive}/forgive-leave`, { method: 'POST' }), 'Opuštění odpuštěno');
+      }; });
+      root.querySelectorAll('[data-revert]').forEach((b) => { b.onclick = () => {
+        if (!confirm('Vrátit tuto úpravu ela?')) return;
+        after2(() => api(`/api/admin/elo-adjustments/${b.dataset.revert}`, { method: 'DELETE' }), 'Úprava vrácena');
+      }; });
+      root.querySelector('[data-unpause]')?.addEventListener('click', () => {
+        after2(() => api(`/api/admin/users/${encodeURIComponent(u.id)}/unban`, { method: 'POST' }), 'Pauza zrušena');
+      });
+      form.onsubmit = (e) => {
+        e.preventDefault();
+        const c = calc(form.val.value);
+        if (!c.ok) return;
+        after2(() => api(`/api/admin/users/${encodeURIComponent(u.id)}/elo`, { method: 'POST', body: { mode, value: c.n, reason: form.reason.value } }),
+          `Elo ${info.user.username}: ${cur} → ${c.after}`);
+      };
+    };
+    draw();
+    root.querySelector('[name=val]').focus();
   }
 
   function viewAdmin() {

@@ -299,7 +299,7 @@ app.get('/api/users/:id', wrap(async (req) => {
     WHERE p.user_id = ? AND m.status = 'finished' AND p.champion IS NOT NULL GROUP BY p.champion ORDER BY games DESC LIMIT 5`).all(u.id);
   const history = db.prepare(`SELECT m.id, m.status, m.winner, m.created_at, m.game_duration, p.team, p.role, p.is_captain,
       p.champion, p.kills, p.deaths, p.assists, p.cs, p.win, p.elo_before, p.elo_after
-    , m.left_by FROM match_players p JOIN matches m ON m.id = p.match_id
+    , m.left_by, m.leave_forgiven_at FROM match_players p JOIN matches m ON m.id = p.match_id
     WHERE p.user_id = ? AND (m.status != 'cancelled' OR m.left_by = p.user_id)
     ORDER BY m.id DESC LIMIT 20`).all(u.id);
   const rank = db.prepare('SELECT COUNT(*) + 1 r FROM users WHERE elo > ? AND wins + losses > 0').get(u.elo).r;
@@ -309,6 +309,8 @@ app.get('/api/users/:id', wrap(async (req) => {
       main_role: u.main_role, secondary_role: u.secondary_role },
     rank: u.wins + u.losses > 0 ? rank : null,
     accounts: getAccounts(u.id), stats, agg: statsLib.playerStats(u.id), roles, champions, history, isMe,
+    eloAdjustments: db.prepare(`SELECT id, kind, amount, reason, at, elo_before, elo_after FROM elo_adjustments
+      WHERE user_id = ? ORDER BY at DESC LIMIT 20`).all(u.id),
     streams: streams.linksFor(u.id),
   };
 }));
@@ -392,6 +394,7 @@ app.get('/api/matches/:id', wrap(async (req) => {
       cancelReason: m.status === 'cancelled' && m.cancel_request ? JSON.parse(m.cancel_request).reason : null,
       cancelAuto: m.status === 'cancelled' && m.cancel_request ? !!JSON.parse(m.cancel_request).auto : false,
       leftBy: m.left_by ? { id: m.left_by, username: players.find((p) => p.user_id === m.left_by)?.username || m.left_by } : null,
+      leaveForgiven: !!m.leave_forgiven_at,
       leaveInfo: me && m.status === 'in_progress' ? results.leaveInfo(m.id, uid) : null,
       champDraft: champdraft.state(m.id, m, uid),
       champMismatch: champMismatch(m, players, pending),
@@ -510,6 +513,12 @@ app.post('/api/admin/users/:id/unban', auth, adminOnly, wrap((req) => {
   bot.dm(u.id, '✅ Trest ti byl zrušen, můžeš zase hrát.');
   return { ok: true };
 }));
+
+// Elo hráče: přehled, ruční úprava / reset, vrácení úpravy, odpuštění opuštění zápasu
+app.get('/api/admin/users/:id/elo', auth, adminOnly, wrap((req) => results.adminEloInfo(req.params.id)));
+app.post('/api/admin/users/:id/elo', auth, adminOnly, wrap((req) => results.adminAdjustElo(req.params.id, req.body || {}, req.user.id)));
+app.delete('/api/admin/elo-adjustments/:id', auth, adminOnly, wrap((req) => results.adminRevertElo(Number(req.params.id))));
+app.post('/api/admin/matches/:id/forgive-leave', auth, adminOnly, wrap((req) => results.adminForgiveLeave(Number(req.params.id), req.user.id)));
 
 app.post('/api/admin/bots/fill', auth, adminOnly, wrap((req) => testbots.fillQueue(req.user.id)));
 app.post('/api/admin/bots/add', auth, adminOnly, wrap((req) => testbots.addBot(String(req.body?.role || ''))));

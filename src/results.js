@@ -114,9 +114,23 @@ function recomputeElo() {
     const upP = db.prepare('UPDATE match_players SET win=?, elo_before=?, elo_after=?, perf=?, perf_bonus=? WHERE match_id=? AND user_id=?');
     db.prepare(`UPDATE match_players SET win = NULL, elo_before = NULL, elo_after = NULL, perf = NULL, perf_bonus = NULL
       WHERE match_id IN (SELECT id FROM matches WHERE status != 'finished')`).run();
-    const history = db.prepare(`SELECT id, status, winner, left_by, elo_rules FROM matches
-      WHERE status = 'finished' OR (status = 'cancelled' AND left_by IS NOT NULL) ORDER BY finished_at, id`).all();
+    const matches = db.prepare(`SELECT id, status, winner, left_by, elo_rules, finished_at FROM matches
+      WHERE status = 'finished' OR (status = 'cancelled' AND left_by IS NOT NULL AND leave_forgiven_at IS NULL)`).all();
+    // ruční úpravy od admina patří do historie v čase, kdy vznikly
+    const adjs = db.prepare('SELECT id, user_id, kind, amount, at FROM elo_adjustments').all();
+    const upA = db.prepare('UPDATE elo_adjustments SET elo_before = ?, elo_after = ? WHERE id = ?');
+    const history = [...matches.map((m) => ({ ...m, t: m.finished_at || 0, o: 0 })), ...adjs.map((a) => ({ adj: a, t: a.at, o: 1, id: a.id }))]
+      .sort((a, b) => a.t - b.t || a.o - b.o || a.id - b.id);
     for (const m of history) {
+      if (m.adj) {
+        const a = m.adj;
+        const before = elo.get(a.user_id) ?? config.elo.start;
+        const after = a.kind === 'set' ? Math.max(0, a.amount) : Math.max(0, before + a.amount);
+        upA.run(before, after, a.id);
+        elo.set(a.user_id, after);
+        if (!rec.has(a.user_id)) rec.set(a.user_id, [0, 0]);
+        continue;
+      }
       const players = plStmt.all(m.id).map((p) => ({ ...p, elo: elo.get(p.user_id) ?? config.elo.start }));
       if (m.status === 'cancelled') {
         const leaver = players.find((p) => p.user_id === m.left_by);
@@ -317,7 +331,7 @@ function leavePenalty(matchId, userId) {
 const LEAVE_TIMEOUTS = [5, 10, 30];
 const LEAVE_WINDOW = 24 * 3600 * 1000;
 const recentLeaves = (userId) => db.prepare(`SELECT COUNT(*) AS n FROM matches
-  WHERE left_by = ? AND status = 'cancelled' AND finished_at > ?`).get(userId, Date.now() - LEAVE_WINDOW).n;
+  WHERE left_by = ? AND status = 'cancelled' AND leave_forgiven_at IS NULL AND finished_at > ?`).get(userId, Date.now() - LEAVE_WINDOW).n;
 function leaveInfo(matchId, userId) {
   const count = recentLeaves(userId) + 1;
   return { penalty: leavePenalty(matchId, userId), count, timeout: LEAVE_TIMEOUTS[Math.min(count, LEAVE_TIMEOUTS.length) - 1] };
@@ -343,7 +357,68 @@ function leaveMatch(matchId, userId) {
   return info;
 }
 
+// ───────────── admin: elo hráčů a odpuštění opuštění ─────────────
+const AUTO_LEAVE_PAUSE = /^Opustil jsi zápas/;
+function adminAdjustElo(userId, { mode, value, reason }, byId) {
+  const u = db.prepare('SELECT id, elo FROM users WHERE id = ?').get(userId);
+  if (!u) throw httpErr(404, 'Hráč neexistuje.');
+  const v = Math.round(Number(value));
+  const kind = mode === 'set' ? 'set' : 'delta';
+  if (!Number.isFinite(v)) throw httpErr(400, 'Zadej číslo.');
+  if (kind === 'set' && !(v >= 0 && v <= 5000)) throw httpErr(400, 'Elo musí být mezi 0 a 5000.');
+  if (kind === 'delta' && (!v || Math.abs(v) > 2000)) throw httpErr(400, 'Změna musí být nenulová a nejvýš ±2000.');
+  if (kind === 'set' && v === u.elo) throw httpErr(400, `Hráč už má ${v} elo.`);
+  const why = String(reason || '').trim().replace(/\s+/g, ' ').slice(0, 200) || null;
+  const id = db.prepare('INSERT INTO elo_adjustments (user_id, kind, amount, reason, by, at) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(userId, kind, v, why, byId, Date.now()).lastInsertRowid;
+  recomputeElo();
+  const a = db.prepare('SELECT * FROM elo_adjustments WHERE id = ?').get(id);
+  bot.dm(userId, `📊 Admin ti upravil elo: ${a.elo_before} → ${a.elo_after}.${why ? ` Důvod: ${why}` : ''}`);
+  game.emitMeChanged?.(userId);
+  return a;
+}
+
+function adminRevertElo(adjId) {
+  const a = db.prepare('SELECT * FROM elo_adjustments WHERE id = ?').get(adjId);
+  if (!a) throw httpErr(404, 'Úprava neexistuje.');
+  db.prepare('DELETE FROM elo_adjustments WHERE id = ?').run(adjId);
+  recomputeElo();
+  game.emitMeChanged?.(a.user_id);
+  return { ok: true, userId: a.user_id };
+}
+
+// Opuštění zápasu bylo neoprávněné: elo se vrátí, do dalších pauz se nepočítá a automatická pauza za opuštění se zruší
+function adminForgiveLeave(matchId, byId) {
+  const m = getMatch(matchId);
+  if (!m || m.status !== 'cancelled' || !m.left_by) throw httpErr(400, 'Tento zápas nikdo neopustil.');
+  if (m.leave_forgiven_at) throw httpErr(400, 'Opuštění už je odpuštěné.');
+  db.prepare('UPDATE matches SET leave_forgiven_at = ?, leave_forgiven_by = ? WHERE id = ?').run(Date.now(), byId, matchId);
+  recomputeElo();
+  const b = bans.get(m.left_by);
+  const pauseCleared = !!(b && b.type === 'pause' && !b.by && AUTO_LEAVE_PAUSE.test(b.reason || ''));
+  if (pauseCleared) bans.clear(m.left_by);
+  bot.dm(m.left_by, `✅ Admin ti odpustil opuštění zápasu #${matchId}: elo máš zpátky${pauseCleared ? ' a pauza je zrušená' : ''}.`);
+  game.emitMeChanged?.(m.left_by);
+  game.emitMatchUpdate(matchId);
+  return { ok: true, pauseCleared };
+}
+
+// Přehled pro okno „Elo“ v adminu
+function adminEloInfo(userId) {
+  const u = db.prepare('SELECT id, username, elo FROM users WHERE id = ?').get(userId);
+  if (!u) throw httpErr(404, 'Hráč neexistuje.');
+  const adjustments = db.prepare(`SELECT a.id, a.kind, a.amount, a.reason, a.at, a.elo_before, a.elo_after,
+      (SELECT username FROM users b WHERE b.id = a.by) AS by_name
+    FROM elo_adjustments a WHERE a.user_id = ? ORDER BY a.at DESC LIMIT 30`).all(userId);
+  const leaves = db.prepare(`SELECT m.id, m.finished_at AS at, m.leave_forgiven_at AS forgiven_at, p.elo_before, p.elo_after,
+      (SELECT username FROM users b WHERE b.id = m.leave_forgiven_by) AS forgiven_by
+    FROM matches m JOIN match_players p ON p.match_id = m.id AND p.user_id = m.left_by
+    WHERE m.left_by = ? AND m.status = 'cancelled' ORDER BY m.finished_at DESC LIMIT 20`).all(userId);
+  return { user: u, start: config.elo.start, adjustments, leaves, ban: bans.get(userId) };
+}
+
 module.exports = {
+  adminAdjustElo, adminRevertElo, adminForgiveLeave, adminEloInfo,
   autoCancel,
   uploadResult, confirmResult, disputeResult, cancelMatch, voteCancel, cancelVoteState, leaveMatch, leavePenalty, leaveInfo,
   adminSetWinner, adminReplaceRofl, adminDeleteMatch, recomputeElo,
