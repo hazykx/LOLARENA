@@ -572,6 +572,12 @@ button.opgg { border: 0; background: none; cursor: pointer; font-family: inherit
 .ae-note { margin-top: 6px; }
 
 /* hlasování o zrušení zápasu */
+.cancel-vote.active { border-color: rgba(238, 107, 115, .45); }
+.cancel-vote .cv-reason { margin-top: 6px; font-size: 15px; color: var(--text); }
+.cancel-vote .hint { margin-top: 6px; }
+.left-tag { margin-left: 6px; height: 18px; font-size: 11px; vertical-align: 1px; }
+.dlg-body { margin-top: 10px; color: var(--muted); line-height: 1.5; }
+.dlg-body b { color: var(--text); }
 .cancel-vote .cv { display: flex; flex-wrap: wrap; gap: 18px; margin-top: 12px; }
 .cv-team { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
 .cv-team b { margin-right: 4px; }

@@ -117,6 +117,8 @@ addColumn('users', 'ban_at', 'INTEGER');
 addColumn('users', 'last_seen', 'INTEGER');
 // hlasy hráčů pro zrušení rozehraného zápasu (JSON pole user id)
 addColumn('matches', 'cancel_votes', 'TEXT');
+addColumn('matches', 'cancel_request', 'TEXT');   // návrh na zrušení: { by, reason, at }
+addColumn('matches', 'left_by', 'TEXT');          // hráč, který zápas opustil (zrušeno, on přišel o elo)
 db.exec('UPDATE users SET discord_name = username WHERE discord_name IS NULL');
 
 db.getSetting = (key) => db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value ?? null;

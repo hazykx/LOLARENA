@@ -94,11 +94,12 @@ function writeResult(m, winner, stats, duration) {
       s.damage ?? null, s.vision ?? null, m.id, p.user_id);
   }
   db.prepare(`UPDATE matches SET status='finished', winner=?, game_duration=?, finished_at=COALESCE(finished_at, ?), pending_json=NULL,
-    cancel_votes=NULL WHERE id=?`).run(winner, duration || null, Date.now(), m.id);
+    cancel_votes=NULL, left_by=NULL WHERE id=?`).run(winner, duration || null, Date.now(), m.id);
 }
 
 // Elo a výhry/prohry všech hráčů znovu podle historie dohraných zápasů (v pořadí dohrání).
 // Stejný výsledek jako postupné připisování, jen počítá i se zpětnými opravami a smazanými zápasy.
+// Opuštěný zápas (zrušený, left_by): hráč, který odešel, přijde o elo jako za prohru, ostatním se nic nemění.
 function recomputeElo() {
   db.transaction(() => {
     const elo = new Map();
@@ -107,8 +108,20 @@ function recomputeElo() {
     const upP = db.prepare('UPDATE match_players SET win=?, elo_before=?, elo_after=? WHERE match_id=? AND user_id=?');
     db.prepare(`UPDATE match_players SET win = NULL, elo_before = NULL, elo_after = NULL
       WHERE match_id IN (SELECT id FROM matches WHERE status != 'finished')`).run();
-    for (const m of db.prepare(`SELECT id, winner FROM matches WHERE status = 'finished' ORDER BY finished_at, id`).all()) {
+    const history = db.prepare(`SELECT id, status, winner, left_by FROM matches
+      WHERE status = 'finished' OR (status = 'cancelled' AND left_by IS NOT NULL) ORDER BY finished_at, id`).all();
+    for (const m of history) {
       const players = plStmt.all(m.id).map((p) => ({ ...p, elo: elo.get(p.user_id) ?? config.elo.start }));
+      if (m.status === 'cancelled') {
+        const leaver = players.find((p) => p.user_id === m.left_by);
+        if (!leaver) continue;
+        const d = eloDelta(players.filter((p) => p.team !== leaver.team), players.filter((p) => p.team === leaver.team));
+        const after = Math.max(0, leaver.elo - d);
+        upP.run(null, leaver.elo, after, m.id, leaver.user_id);
+        elo.set(leaver.user_id, after);
+        if (!rec.has(leaver.user_id)) rec.set(leaver.user_id, [0, 0]);
+        continue;
+      }
       const delta = eloDelta(players.filter((p) => p.team === m.winner), players.filter((p) => p.team !== m.winner));
       for (const p of players) {
         const win = p.team === m.winner;
@@ -215,31 +228,46 @@ function adminDeleteMatch(matchId) {
   return { ok: true };
 }
 
-// Hlasování hráčů o zrušení zápasu: zruší se, až pro to bude aspoň 3 z každého týmu.
-// Jen rozehraný zápas před nahráním výsledku. Testovací boti hlasují spolu s člověkem.
+// Hlasování hráčů o zrušení zápasu: první hráč navrhne zrušení s důvodem, teprve pak hlasují ostatní.
+// Zápas se zruší, až pro to bude aspoň 3 z každého týmu. Jen rozehraný zápas před nahráním výsledku.
+// Testovací boti hlasují spolu s člověkem.
 const CANCEL_NEED = 3;
 function cancelVoteState(m, uid) {
   if (!m || m.status !== 'in_progress') return null;
+  const req = m.cancel_request ? JSON.parse(m.cancel_request) : null;
   const votes = new Set(JSON.parse(m.cancel_votes || '[]'));
-  const out = { BLUE: 0, RED: 0, need: CANCEL_NEED, mine: votes.has(uid) };
+  const out = { request: req ? { ...req, byName: username(req.by) } : null, BLUE: 0, RED: 0, need: CANCEL_NEED, mine: votes.has(uid) };
   for (const p of db.prepare('SELECT user_id, team FROM match_players WHERE match_id = ?').all(m.id)) {
     if (votes.has(p.user_id)) out[p.team]++;
   }
   return out;
 }
 
-function voteCancel(matchId, userId, vote) {
+function voteCancel(matchId, userId, vote, reasonRaw) {
   const m = getMatch(matchId);
   if (!m || m.status !== 'in_progress') throw httpErr(400, 'Zrušit jde jen rozehraný zápas před nahráním výsledku.');
   const players = db.prepare('SELECT user_id FROM match_players WHERE match_id = ?').all(matchId).map((p) => p.user_id);
   if (!players.includes(userId)) throw httpErr(403, 'Hlasovat můžou jen hráči zápasu.');
+  let req = m.cancel_request ? JSON.parse(m.cancel_request) : null;
   const votes = new Set(JSON.parse(m.cancel_votes || '[]'));
   if (vote) {
+    if (!req) {
+      const reason = String(reasonRaw || '').trim().replace(/\s+/g, ' ').slice(0, 200);
+      if (reason.length < 3) throw httpErr(400, 'Napiš důvod zrušení.');
+      req = { by: userId, reason, at: Date.now() };
+      for (const p of players) {
+        if (p !== userId) bot.dm(p, `🗳️ ${username(userId)} navrhuje zrušit zápas #${matchId}: „${reason}“. Hlasuj: ${config.baseUrl}/#/match/${matchId}`);
+      }
+    }
     votes.add(userId);
     for (const p of players) if (game.isBot(p)) votes.add(p);
-  } else votes.delete(userId);
-  db.prepare('UPDATE matches SET cancel_votes = ? WHERE id = ?').run(JSON.stringify([...votes]), matchId);
-  const st = cancelVoteState({ ...m, cancel_votes: JSON.stringify([...votes]) }, userId);
+  } else {
+    votes.delete(userId);
+    if (![...votes].some((v) => !game.isBot(v))) { votes.clear(); req = null; }   // nikdo nehlasuje → návrh padá
+  }
+  db.prepare('UPDATE matches SET cancel_votes = ?, cancel_request = ? WHERE id = ?')
+    .run(JSON.stringify([...votes]), req ? JSON.stringify(req) : null, matchId);
+  const st = cancelVoteState({ ...m, cancel_votes: JSON.stringify([...votes]), cancel_request: req ? JSON.stringify(req) : null }, userId);
   if (st.BLUE >= CANCEL_NEED && st.RED >= CANCEL_NEED) {
     cancelMatch(matchId);
     return { cancelled: true };
@@ -248,7 +276,34 @@ function voteCancel(matchId, userId, vote) {
   return { cancelled: false, votes: st };
 }
 
+// Kolik elo by hráč ztratil, kdyby zápas prohrál (= trest za opuštění)
+function leavePenalty(matchId, userId) {
+  const eloOf = db.prepare('SELECT elo FROM users WHERE id = ?');
+  const players = getPlayers(matchId).map((p) => ({ ...p, elo: eloOf.get(p.user_id)?.elo ?? config.elo.start }));
+  const me = players.find((p) => p.user_id === userId);
+  if (!me) return null;
+  return eloDelta(players.filter((p) => p.team !== me.team), players.filter((p) => p.team === me.team));
+}
+
+// Hráč opustí zápas: zápas se zruší pro všechny, on přijde o elo jako za prohru
+function leaveMatch(matchId, userId) {
+  const m = getMatch(matchId);
+  if (!m || m.status !== 'in_progress') throw httpErr(400, 'Opustit jde jen rozehraný zápas před nahráním výsledku.');
+  const players = getPlayers(matchId).map((p) => p.user_id);
+  if (!players.includes(userId)) throw httpErr(403, 'Nejsi hráč tohoto zápasu.');
+  const penalty = leavePenalty(matchId, userId);
+  db.prepare(`UPDATE matches SET status = 'cancelled', left_by = ?, finished_at = ?, pending_json = NULL WHERE id = ?`)
+    .run(userId, Date.now(), matchId);
+  recomputeElo();
+  bot.deleteMatchVoice(m.voice_json);
+  for (const p of players) {
+    if (p !== userId) bot.dm(p, `🚪 ${username(userId)} opustil zápas #${matchId}, zápas je zrušený. Elo se ti nemění. Můžeš se vrátit do fronty: ${config.baseUrl}`);
+  }
+  game.emitMatchUpdate(matchId);
+  return { penalty };
+}
+
 module.exports = {
-  uploadResult, confirmResult, disputeResult, cancelMatch, voteCancel, cancelVoteState,
+  uploadResult, confirmResult, disputeResult, cancelMatch, voteCancel, cancelVoteState, leaveMatch, leavePenalty,
   adminSetWinner, adminReplaceRofl, adminDeleteMatch, recomputeElo,
 };

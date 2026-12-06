@@ -502,9 +502,10 @@
       const u = { id: p.user_id, username: p.username, avatar: p.avatar };
       const hasStats = s && s.kills != null;
       const meta = hasStats ? `${esc(champName(s.champion))} <span class="faint">${s.kills}/${s.deaths}/${s.assists}</span>` : esc(p.riot_id || '');
-      const end = done && p.elo_after != null ? `<span class="end">${delta(p.elo_after - p.elo_before)}</span>` : `<span class="end plain">${p.current_elo}</span>`;
+      const left = m.leftBy?.id === p.user_id;
+      const end = (done || left) && p.elo_after != null ? `<span class="end">${delta(p.elo_after - p.elo_before)}</span>` : `<span class="end plain">${p.current_elo}</span>`;
       return `<a class="mp ${pos}" href="${profileHref(p.user_id)}">${hasStats && s.champion ? champIcon(s.champion, 40) : avatar(u, 38)}
-        <div class="who"><div class="nm">${esc(p.username)}${p.is_captain ? `<span class="crown" title="Kapitán">${IC.crown}</span>` : ''}${p.stream ? `<i class="rec" title="Streamuje na ${esc(p.stream.name)}"></i>` : ''}</div><div class="meta">${meta}</div></div>${end}</a>`;
+        <div class="who"><div class="nm">${esc(p.username)}${p.is_captain ? `<span class="crown" title="Kapitán">${IC.crown}</span>` : ''}${left ? '<span class="chip-s bad left-tag">Opustil</span>' : ''}${p.stream ? `<i class="rec" title="Streamuje na ${esc(p.stream.name)}"></i>` : ''}</div><div class="meta">${meta}</div></div>${end}</a>`;
     };
     const rows = S.config.roles.map((r) => `<div class="mrow">${mp(players.find((p) => p.team === 'BLUE' && p.role === r), 'left')}
       <div class="mid">${roleIcon(r)}</div>${mp(players.find((p) => p.team === 'RED' && p.role === r), 'right')}</div>`).join('');
@@ -589,7 +590,11 @@
       status = `<div class="card status-card"><div><h2>Výsledek je rozporovaný</h2><p>Rozhodne admin, nebo nahraj správný replay.</p></div>
         ${v.isAdmin && pending ? `<div class="acts"><button class="btn" id="confirm">Potvrdit výhru ${sideName(pending.winner)}</button></div>` : ''}</div>`;
     } else if (m.status === 'cancelled') {
-      status = '<div class="card status-card"><div><h2>Zápas byl zrušen</h2><p>Elo se nezměnilo.</p></div></div>';
+      const lp = m.leftBy && players.find((p) => p.user_id === m.leftBy.id);
+      const why = m.leftBy
+        ? `${esc(m.leftBy.username)} zápas opustil${lp?.elo_after != null ? ` a přišel o ${lp.elo_before - lp.elo_after} elo` : ''}. Ostatním se elo nezměnilo.`
+        : m.cancelReason ? `Zrušen hlasováním hráčů: „${esc(m.cancelReason)}“. Elo se nezměnilo.` : 'Elo se nezměnilo.';
+      status = `<div class="card status-card"><div><h2>Zápas byl zrušen</h2><p>${why}</p></div></div>`;
     }
 
     const hasBots = players.some((p) => p.user_id.startsWith('bot-'));
@@ -602,11 +607,20 @@
 
     // Hlasování hráčů o zrušení (rozehraný zápas před nahráním výsledku)
     const cv = m.cancelVote;
-    const cancelCard = cv ? `<div class="card status-card cancel-vote"><div><h2>Zrušení zápasu</h2>
-        <p>Zápas se zruší bez změny ela, až to potvrdí aspoň ${cv.need} hráči z každého týmu.</p>
+    let cancelCard = '';
+    if (cv?.request) {
+      cancelCard = `<div class="card status-card cancel-vote active"><div><h2>Návrh na zrušení zápasu</h2>
+        <p class="cv-reason"><b>${esc(cv.request.byName)}</b>: „${esc(cv.request.reason)}“</p>
+        <p class="hint">Zápas se zruší bez změny ela, až to potvrdí aspoň ${cv.need} hráči z každého týmu.</p>
         <div class="cv">${['BLUE', 'RED'].map((s) => `<span class="cv-team ${s.toLowerCase()}"><b>${sideName(s)}</b>
           ${Array.from({ length: cv.need }, (_, i) => `<i class="${i < cv[s] ? 'on' : ''}"></i>`).join('')}<small>${Math.min(cv[s], cv.need)}/${cv.need}</small></span>`).join('')}</div></div>
-        <div class="acts">${cv.mine ? '<button class="btn ghost" id="cv-undo">Vzít hlas zpět</button>' : '<button class="btn danger" id="cv-vote">Zrušit zápas</button>'}</div></div>` : '';
+        <div class="acts">${cv.mine ? '<button class="btn ghost" id="cv-undo">Vzít hlas zpět</button>' : '<button class="btn danger" id="cv-vote">Souhlasím se zrušením</button>'}
+          <button class="btn ghost" id="leave">Opustit zápas</button></div></div>`;
+    } else if (cv) {
+      cancelCard = `<div class="card status-card cancel-vote"><div><h2>Problém se zápasem?</h2>
+        <p>Navrhni zrušení s důvodem, nebo zápas opusť. Kdo zápas opustí, přijde o elo, jako by prohrál.</p></div>
+        <div class="acts"><button class="btn ghost" id="cv-propose">Zrušit zápas</button><button class="btn danger" id="leave">Opustit zápas</button></div></div>`;
+    }
 
     // Admin: opravy zápasu (i dohraného) – vítěz, jiný replay, zrušení, smazání
     const fin = m.status === 'finished';
@@ -637,16 +651,35 @@
         ${adminCard}
       </div>`;
 
-    const vote = (yes) => async () => {
-      if (yes && !confirm('Hlasovat pro zrušení zápasu? Zruší se, až to potvrdí aspoň 3 hráči z každého týmu.')) return;
-      try {
-        const r = await api(`/api/matches/${id}/cancel-vote`, { method: 'POST', body: { vote: yes } });
-        toast(r.cancelled ? 'Zápas zrušen' : yes ? 'Hlas pro zrušení zaznamenán' : 'Hlas vzat zpět', 'success');
-        refreshMe(); viewMatch(id);
-      } catch (e) { toast(e.message, 'error'); }
+    const sendVote = async (yes, reason) => {
+      const r = await api(`/api/matches/${id}/cancel-vote`, { method: 'POST', body: { vote: yes, reason } });
+      toast(r.cancelled ? 'Zápas zrušen' : yes ? 'Hlas pro zrušení zaznamenán' : 'Hlas vzat zpět', 'success');
+      refreshMe(); viewMatch(id);
     };
+    const vote = (yes) => async () => { try { await sendVote(yes); } catch (e) { toast(e.message, 'error'); } };
     if ($('#cv-vote')) $('#cv-vote').onclick = vote(true);
     if ($('#cv-undo')) $('#cv-undo').onclick = vote(false);
+    if ($('#cv-propose')) $('#cv-propose').onclick = () => openDialog({
+      title: 'Zrušit zápas',
+      body: 'Napiš, proč se má zápas zrušit. Ostatní hráči uvidí důvod a hlasují. Zruší se, až to potvrdí aspoň 3 hráči z každého týmu, elo se nezmění.',
+      input: { label: 'Důvod', placeholder: 'Např. hráč se nepřipojil do lobby' },
+      confirmLabel: 'Navrhnout zrušení',
+      onSubmit: (reason) => {
+        if (!reason || reason.length < 3) throw new Error('Napiš důvod zrušení.');
+        return sendVote(true, reason);
+      },
+    });
+    if ($('#leave')) $('#leave').onclick = () => openDialog({
+      title: 'Opustit zápas',
+      body: `Zápas se zruší pro všechny a ty přijdeš o <b>${m.leavePenalty} elo</b>, jako bys ho prohrál. Ostatním se elo nezmění.`,
+      confirmLabel: `Opustit zápas (−${m.leavePenalty} elo)`,
+      danger: true,
+      onSubmit: async () => {
+        const r = await api(`/api/matches/${id}/leave`, { method: 'POST' });
+        toast(`Opustil jsi zápas (−${r.penalty} elo)`, 'success');
+        refreshMe(); viewMatch(id);
+      },
+    });
 
     app.querySelectorAll('[data-copy]').forEach((b) => {
       b.onclick = () => navigator.clipboard.writeText(b.dataset.copy).then(() => toast('Zkopírováno', 'success'));
@@ -726,11 +759,11 @@
       </div>`).join('') || '<div class="empty">Žádné účty</div>';
 
     const history = d.history.map((h) => {
-      const cls = h.status === 'finished' ? (h.win ? 'w' : 'l') : '';
+      const cls = h.status === 'finished' ? (h.win ? 'w' : 'l') : h.left_by ? 'l' : '';
       const end = h.elo_after != null ? delta(h.elo_after - h.elo_before) : statusChip(h.status);
       return `<a class="hrow ${cls}" href="#/match/${h.id}"><span class="bar"></span>${h.champion ? champIcon(h.champion, 36) : roleIcon(h.role)}
         <div style="min-width:0"><div class="nm">${esc(h.champion ? champName(h.champion) : ROLE_LABEL[h.role])}${h.is_captain ? ` <span class="crown" title="Kapitán">${IC.crown}</span>` : ''}</div>
-        <div class="meta">${roleIcon(h.role, 'xs')}#${h.id}, ${fmtDate(h.created_at)}</div></div>
+        <div class="meta">${roleIcon(h.role, 'xs')}#${h.id}, ${fmtDate(h.created_at)}${h.left_by ? ', opustil zápas' : ''}</div></div>
         <span class="kda">${h.kills != null ? `${h.kills}/${h.deaths}/${h.assists}` : ''}</span><span class="end">${end}</span></a>`;
     }).join('');
 
@@ -980,6 +1013,31 @@
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     } catch (e) { toast(e.message, 'error'); }
+  }
+
+  // Jednoduché okno: nadpis, text, volitelně pole pro text, potvrzovací tlačítko
+  function openDialog({ title, body, input, confirmLabel, danger, onSubmit }) {
+    document.getElementById('edit-root')?.remove();
+    const root = document.createElement('div');
+    root.id = 'edit-root';
+    document.body.appendChild(root);
+    const close = () => root.remove();
+    root.innerHTML = `<div class="overlay" data-backdrop><form class="card edit-box" novalidate>
+      <div class="card-head"><h2>${esc(title)}</h2><button type="button" class="btn bare icon sm" data-cancel aria-label="Zavřít">${IC.x}</button></div>
+      ${body ? `<p class="dlg-body">${body}</p>` : ''}
+      ${input ? `<label class="fld"><span>${esc(input.label)}</span><input class="input" name="val" maxlength="${input.max || 200}" autocomplete="off" placeholder="${esc(input.placeholder || '')}"></label>` : ''}
+      <div class="btn-row end"><button type="button" class="btn ghost" data-cancel>Zpět</button><button class="btn${danger ? ' danger' : ''}" type="submit">${esc(confirmLabel)}</button></div>
+    </form></div>`;
+    const form = root.querySelector('form');
+    root.querySelector('[data-backdrop]').addEventListener('click', (e) => { if (e.target.hasAttribute('data-backdrop')) close(); });
+    root.querySelectorAll('[data-cancel]').forEach((b) => { b.onclick = close; });
+    form.querySelector('input')?.focus();
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const btn = form.querySelector('[type=submit]');
+      btn.disabled = true;
+      try { await onSubmit(form.val?.value.trim()); close(); } catch (err) { btn.disabled = false; toast(err.message, 'error'); }
+    };
   }
 
   // ─────────── admin: hráči, pauzy a bany ───────────

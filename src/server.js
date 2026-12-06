@@ -295,7 +295,8 @@ app.get('/api/users/:id', wrap(async (req) => {
     WHERE p.user_id = ? AND m.status = 'finished' AND p.champion IS NOT NULL GROUP BY p.champion ORDER BY games DESC LIMIT 5`).all(u.id);
   const history = db.prepare(`SELECT m.id, m.status, m.winner, m.created_at, m.game_duration, p.team, p.role, p.is_captain,
       p.champion, p.kills, p.deaths, p.assists, p.cs, p.win, p.elo_before, p.elo_after
-    FROM match_players p JOIN matches m ON m.id = p.match_id WHERE p.user_id = ? AND m.status != 'cancelled'
+    , m.left_by FROM match_players p JOIN matches m ON m.id = p.match_id
+    WHERE p.user_id = ? AND (m.status != 'cancelled' OR m.left_by = p.user_id)
     ORDER BY m.id DESC LIMIT 20`).all(u.id);
   const rank = db.prepare('SELECT COUNT(*) + 1 r FROM users WHERE elo > ? AND wins + losses > 0').get(u.elo).r;
   const isMe = req.session.userId === u.id;
@@ -357,6 +358,9 @@ app.get('/api/matches/:id', wrap(async (req) => {
       pending: pending && (me || admin) ? { winner: pending.winner, duration: pending.duration, stats: pending.stats } : null,
       reportedBy: m.reported_by, loserCaptain, draftLog: draft?.log || [],
       cancelVote: me ? results.cancelVoteState(m, uid) : null,
+      cancelReason: m.status === 'cancelled' && m.cancel_request ? JSON.parse(m.cancel_request).reason : null,
+      leftBy: m.left_by ? { id: m.left_by, username: players.find((p) => p.user_id === m.left_by)?.username || m.left_by } : null,
+      leavePenalty: me && m.status === 'in_progress' ? results.leavePenalty(m.id, uid) : null,
     },
     players,
     viewer: {
@@ -404,7 +408,10 @@ app.post('/api/matches/:id/result', auth, upload.single('rofl'), wrap((req) => (
 )));
 app.post('/api/matches/:id/confirm', auth, wrap((req) => results.confirmResult(Number(req.params.id), req.user.id, isAdmin(req.user.id))));
 app.post('/api/matches/:id/dispute', auth, wrap((req) => results.disputeResult(Number(req.params.id), req.user.id, isAdmin(req.user.id))));
-app.post('/api/matches/:id/cancel-vote', auth, wrap((req) => results.voteCancel(Number(req.params.id), req.user.id, req.body?.vote !== false)));
+app.post('/api/matches/:id/cancel-vote', auth, wrap((req) => (
+  results.voteCancel(Number(req.params.id), req.user.id, req.body?.vote !== false, req.body?.reason)
+)));
+app.post('/api/matches/:id/leave', auth, wrap((req) => results.leaveMatch(Number(req.params.id), req.user.id)));
 app.post('/api/matches/:id/cancel', auth, wrap((req) => {
   if (!isAdmin(req.user.id)) throw Object.assign(new Error('Jen pro adminy.'), { status: 403 });
   return results.cancelMatch(Number(req.params.id));
