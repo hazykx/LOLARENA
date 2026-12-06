@@ -378,7 +378,7 @@ app.get('/api/matches/:id', wrap(async (req) => {
       cancelReason: m.status === 'cancelled' && m.cancel_request ? JSON.parse(m.cancel_request).reason : null,
       leftBy: m.left_by ? { id: m.left_by, username: players.find((p) => p.user_id === m.left_by)?.username || m.left_by } : null,
       leaveInfo: me && m.status === 'in_progress' ? results.leaveInfo(m.id, uid) : null,
-      champDraft: champdraft.state(m.id, m),
+      champDraft: champdraft.state(m.id, m, uid),
       champMismatch: champMismatch(m, players, pending),
     },
     players,

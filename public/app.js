@@ -489,7 +489,9 @@
   }
 
   // ─────────── DRAFT CHAMPIONŮ (turnajový draft, za tým banuje a vybírá kapitán) ───────────
+  // Fáze: ready (oba kapitáni Připraven) → draft (bany a picky) → roles (kapitáni rozdělí championy, soupeř nevidí) → done
   const cdPhase = (step) => (step < 6 ? '1. fáze banů' : step < 12 ? '1. fáze picků' : step < 16 ? '2. fáze banů' : '2. fáze picků');
+  const sideVarOf = (side) => `var(--${side === 'BLUE' ? 'blue' : 'red'})`;
   const cdMySide = () => {
     const st = S.cd;
     if (!st || !S.me) return null;
@@ -498,53 +500,60 @@
   const cdMyTurn = () => !!(S.cd?.turn && cdMySide() === S.cd.turn.side);
   function cdTaken(st) {
     const t = new Set();
-    for (const side of ['BLUE', 'RED']) {
-      for (const c of st.bans[side]) if (c) t.add(c);
-      for (const c of Object.values(st.picks[side])) if (c) t.add(c);
-    }
+    for (const side of ['BLUE', 'RED']) for (const c of [...st.bans[side], ...st.picks[side]]) if (c) t.add(c);
     return t;
   }
 
   function mountChampDraft(st, players, keepScroll) {
     S.cd = st; S.cdPlayers = players;
-    if (S.cdMatch !== st.matchId) { S.cdMatch = st.matchId; S.cdSwap = null; S.cdSearch = ''; }
+    if (S.cdMatch !== st.matchId) { S.cdMatch = st.matchId; S.cdSearch = ''; }
+    S.cdKeepScroll = keepScroll || 0;
     const box = $('#cd');
     if (!box) return;
     box.innerHTML = `<div class="cd-head" id="cd-head"></div>
       <div class="cd-bans" id="cd-bans"></div>
       <div class="cd-body">
-        <div class="cd-team blue" id="cd-BLUE"></div>
-        <div class="cd-center">
-          <input class="input cd-q" id="cd-q" type="search" placeholder="Hledat championa" autocomplete="off" aria-label="Hledat championa" value="${esc(S.cdSearch || '')}">
-          <div class="cg" id="cd-grid"><div class="empty">Načítám championy…</div></div>
-          <div class="cd-lock" id="cd-lock"></div>
-        </div>
-        <div class="cd-team red" id="cd-RED"></div>
+        <div class="cd-team blue" id="cd-BLUE" style="--side:var(--blue)"></div>
+        <div class="cd-center" id="cd-center"></div>
+        <div class="cd-team red" id="cd-RED" style="--side:var(--red)"></div>
       </div>`;
     box.onclick = (e) => {
-      const t = e.target.closest('[data-c], [data-slot], [data-lock]');
-      if (!t || t.getAttribute('aria-disabled') === 'true') return;
+      const t = e.target.closest('[data-c], [data-lock], [data-ready], [data-assign], [data-submit], [data-unsubmit]');
+      if (!t || t.disabled || t.getAttribute('aria-disabled') === 'true') return;
+      const id = S.cd.matchId;
       if (t.dataset.c) cdHover(t.dataset.c);
-      else if (t.dataset.slot) cdSlot(t.dataset.side, t.dataset.slot);
-      else cdLock();
+      else if (t.hasAttribute('data-lock')) cdLock();
+      else if (t.dataset.ready) emit('champ_action', { id, type: 'ready', value: t.dataset.ready === '1' });
+      else if (t.dataset.assign) cdAssign(t.dataset.assign, t.dataset.champ);
+      else if (t.hasAttribute('data-submit')) emit('champ_action', { id, type: 'submit' });
+      else if (t.hasAttribute('data-unsubmit')) emit('champ_action', { id, type: 'unsubmit' });
     };
+    renderChampDraft();
+  }
+
+  // Střed: výběr championů (mřížka se staví jednou, pak se jen přepínají třídy – hledání a posun zůstanou)
+  function cdBuildGrid(center) {
+    center.dataset.mode = 'draft';
+    center.innerHTML = `<input class="input cd-q" id="cd-q" type="search" placeholder="Hledat championa" autocomplete="off" aria-label="Hledat championa" value="${esc(S.cdSearch || '')}">
+      <div class="cg" id="cd-grid"><div class="empty">Načítám championy…</div></div>
+      <div class="cd-lock" id="cd-lock"></div>`;
     const q = $('#cd-q');
     q.oninput = () => { S.cdSearch = q.value; cdFilter(); };
     q.onkeydown = (e) => {      // Enter = označit prvního volného championa z hledání
       if (e.key !== 'Enter') return;
       e.preventDefault();
-      const first = [...box.querySelectorAll('.ct:not(.hide):not(.off)')][0];
+      const first = center.querySelector('.ct:not(.hide):not(.off)');
       if (first) cdHover(first.dataset.c);
     };
-    renderChampDraft();
+    const matchId = S.cd.matchId;
     ensureChamps().then(() => {
       const grid = $('#cd-grid');
-      if (!grid || S.cd?.matchId !== st.matchId) return;
+      if (!grid || S.cd?.matchId !== matchId) return;
       grid.innerHTML = CHAMP_LIST.map((c) => `<button class="ct" data-c="${esc(c.alias)}" data-n="${esc(normChamp(c.name))}" title="${esc(c.name)}">
         <img src="/cdn/champion/${c.id}.png" width="56" height="56" alt="" loading="lazy"><span>${esc(c.name)}</span></button>`).join('')
         || '<div class="empty">Championy se nepodařilo načíst. Obnov stránku.</div>';
       cdFilter(); renderChampDraft();
-      if (keepScroll) grid.scrollTop = keepScroll;
+      if (S.cdKeepScroll) { grid.scrollTop = S.cdKeepScroll; S.cdKeepScroll = 0; }
     });
   }
 
@@ -573,53 +582,74 @@
       if (q) { q.value = ''; cdFilter(); }
     });
   }
-  // Klik na vlastní slot: prázdný při mém picku = komu vybírám, dva picky po sobě = prohození
-  function cdSlot(side, role) {
+  // Rozdělení do rolí: champion už přiřazený jinde se prohodí, klik na vybraného roli uvolní
+  function cdAssign(role, champ) {
     const st = S.cd;
-    if (cdMySide() !== side) return;
-    if (S.cdSwap) {
-      const a = S.cdSwap;
-      S.cdSwap = null;
-      if (a !== role) emit('champ_action', { id: st.matchId, type: 'swap', a, b: role });
-      renderChampDraft();
-      return;
+    const side = cdMySide();
+    if (!side || st.phase !== 'roles' || st.submitted[side]) return;
+    const roles = { ...(st.roles[side] || {}) };
+    const value = roles[role] === champ ? null : champ;
+    if (value == null) delete roles[role];
+    else {
+      const other = S.config.roles.find((r) => r !== role && roles[r] === champ);
+      if (other) { if (roles[role]) roles[other] = roles[role]; else delete roles[other]; }
+      roles[role] = champ;
     }
-    if (st.picks[side][role]) { S.cdSwap = role; renderChampDraft(); return; }
-    if (st.turn?.type === 'pick' && st.turn.side === side) {
-      st.target = role;
-      renderChampDraft();
-      emit('champ_action', { id: st.matchId, type: 'target', role });
-    }
+    st.roles = { ...st.roles, [side]: roles };
+    renderChampDraft();
+    emit('champ_action', { id: st.matchId, type: 'assign', role, champ: value });
   }
 
   function renderChampDraft() {
     const st = S.cd;
     if (!st || !$('#cd')) return;
+    $('#cd').dataset.phase = st.phase;
     const players = S.cdPlayers || [];
     const turn = st.turn;
     const mine = cdMySide();
     const myTurn = cdMyTurn();
+    const roles = S.config.roles;
     const pl = (side, role) => players.find((p) => p.team === side && p.role === role);
     const cap = (side) => players.find((p) => p.user_id === st.captains[side]);
+    const crown = `<span class="crown" title="Kapitán">${IC.crown}</span>`;
 
+    // ── hlavička
     let title;
-    if (!turn) title = 'Draft championů je hotový';
-    else if (myTurn) title = turn.type === 'ban' ? 'Zabanuj championa' : `Vyber championa pro ${pl(turn.side, st.target)?.username || 'hráče'}`;
-    else title = `${sideName(turn.side)} ${turn.type === 'ban' ? 'banuje' : 'vybírá'}`;
-    const capBox = (side) => `<div class="cd-cap ${side.toLowerCase()}${turn?.side === side ? ' turn' : ''}">
-      <b>${sideName(side)}</b><span class="faint">Kapitán</span> <span class="nm">${esc(cap(side)?.username || '')}</span></div>`;
+    let sub = '';
+    if (st.phase === 'ready') {
+      title = 'Příprava na draft championů';
+      sub = mine && !st.ready[mine] ? 'Až budeš připravený, dej Připraven' : 'Draft začne, až oba kapitáni dají Připraven';
+    } else if (st.phase === 'draft') {
+      if (myTurn) title = turn.type === 'ban' ? 'Zabanuj championa' : 'Vyber championa';
+      else title = `${sideName(turn.side)} ${turn.type === 'ban' ? 'banuje' : 'vybírá'}`;
+      sub = cdPhase(st.step);
+    } else if (st.phase === 'roles') {
+      title = mine && !st.submitted[mine] ? 'Rozděl championy do rolí' : 'Kapitáni rozdělují championy do rolí';
+      sub = 'Výsledné role se ukážou, až je potvrdí oba kapitáni';
+    } else title = 'Draft championů je hotový';
+    const capChip = (side) => {
+      if (st.phase === 'ready') return st.ready[side] ? '<span class="chip-s ok">Připraven</span>' : '<span class="chip-s off">Připravuje se</span>';
+      if (st.phase === 'roles') return st.submitted[side] ? '<span class="chip-s ok">Role potvrzeny</span>' : '<span class="chip-s off">Rozděluje role</span>';
+      return '';
+    };
+    const active = (side) => (st.phase === 'draft' ? turn?.side === side
+      : st.phase === 'ready' ? !st.ready[side] : st.phase === 'roles' ? !st.submitted[side] : false);
+    const capBox = (side) => `<div class="cd-cap ${side.toLowerCase()}${active(side) ? ' turn' : ''}">
+      <b>${sideName(side)}</b><span class="faint">Kapitán</span> <span class="nm">${esc(cap(side)?.username || '')}</span>
+      <div class="cd-chip">${capChip(side)}</div></div>`;
+    const timed = st.phase === 'draft' || st.phase === 'roles';
     $('#cd-head').innerHTML = `${capBox('BLUE')}
-      <div class="cd-mid">${turn ? ring(st.deadline, st.duration, 68, 5, 21) : `<div class="done-mark sm">${IC.check}</div>`}
-        <p class="cd-title${turn ? ` ${turn.side.toLowerCase()}` : ''}${myTurn ? ' you' : ''}">${esc(title)}</p>
-        <p class="cd-sub">${turn ? cdPhase(st.step) : ''}</p></div>
+      <div class="cd-mid">${timed ? ring(st.deadline, st.duration, 68, 5, 21) : st.phase === 'done' ? `<div class="done-mark sm">${IC.check}</div>` : ''}
+        <p class="cd-title${turn ? ` ${turn.side.toLowerCase()}` : ''}${myTurn || (st.phase === 'roles' && mine && !st.submitted[mine]) || (st.phase === 'ready' && mine && !st.ready[mine]) ? ' you' : ''}">${esc(title)}</p>
+        <p class="cd-sub">${esc(sub)}</p></div>
       ${capBox('RED')}`;
 
-    // Bany: 3 + 2 na stranu, u Red zrcadlově (první ban je u okraje jako v klientu)
+    // ── bany: 3 + 2 na stranu, u Red zrcadlově (první ban je u okraje jako v klientu)
     const banRow = (side) => {
       const list = st.bans[side];
       const cur = turn?.type === 'ban' && turn.side === side ? list.length : -1;
       const cell = (i) => {
-        if (i === cur) return `<span class="cb cur" style="--side:var(--${side === 'BLUE' ? 'blue' : 'red'})">${st.hover ? champIcon(st.hover, 44) : ''}</span>`;
+        if (i === cur) return `<span class="cb cur" style="--side:${sideVarOf(side)}">${st.hover ? champIcon(st.hover, 44) : ''}</span>`;
         if (i >= list.length) return '<span class="cb"></span>';
         if (!list[i]) return '<span class="cb none" title="Bez banu"></span>';
         return `<span class="cb done" title="Ban: ${esc(champName(list[i]))}">${champIcon(list[i], 44)}</span>`;
@@ -628,50 +658,99 @@
     };
     $('#cd-bans').innerHTML = `${banRow('BLUE')}<span class="cbs-lbl faint">Bany</span>${banRow('RED')}`;
 
+    // ── týmy: v přípravě soupiska, pak picky v pořadí (role se ukážou až na konci)
     for (const side of ['BLUE', 'RED']) {
-      const editable = mine === side;
-      const picks = st.picks[side];
-      const slots = S.config.roles.map((role) => {
-        const p = pl(side, role);
-        const champ = picks[role];
-        const isTarget = turn?.type === 'pick' && turn.side === side && st.target === role;
-        const hov = isTarget && !champ ? st.hover : null;
-        const show = champ || hov;
-        const cls = `cs${isTarget ? ' target' : ''}${hov ? ' hovering' : ''}${editable ? ' can' : ''}${editable && S.cdSwap === role ? ' swapsel' : ''}`;
-        const inner = `<span class="cs-ic">${show ? champIcon(show, 64) : roleIcon(role)}</span>
-          <span class="cs-tx"><span class="cs-pl">${roleIcon(role, 'xs')}<span class="nm">${esc(p?.username || '')}</span>${p?.is_captain ? `<span class="crown" title="Kapitán">${IC.crown}</span>` : ''}</span>
-          <span class="cs-ch">${show ? esc(champName(show)) : isTarget ? 'Vybírá se' : ''}</span></span>`;
-        return editable
-          ? `<button class="${cls}" data-side="${side}" data-slot="${role}" title="${champ ? 'Klikni a pak na jinou roli: prohodí championy' : ''}">${inner}</button>`
-          : `<div class="${cls}">${inner}</div>`;
-      }).join('');
-      const hint = editable && Object.keys(picks).length
-        ? `<p class="cs-hint">${S.cdSwap ? `Klikni na roli, se kterou prohodíš championa ${esc(champName(picks[S.cdSwap]))}.` : 'Klikni na dva svoje picky a prohodíš je.'}</p>` : '';
-      $(`#cd-${side}`).innerHTML = slots + hint;
-      $(`#cd-${side}`).style.setProperty('--side', `var(--${side === 'BLUE' ? 'blue' : 'red'})`);
+      let html;
+      if (st.phase === 'ready') {
+        html = roles.map((r) => {
+          const p = pl(side, r);
+          return `<div class="cs"><span class="cs-ic">${roleIcon(r)}</span><span class="cs-tx"><span class="cs-pl">${ROLE_LABEL[r]}</span>
+            <span class="cs-ch"><span class="nm">${esc(p?.username || '')}</span>${p?.is_captain ? crown : ''}</span></span></div>`;
+        }).join('');
+      } else {
+        const list = st.picks[side];
+        const cur = turn?.type === 'pick' && turn.side === side ? list.length : -1;
+        html = [0, 1, 2, 3, 4].map((i) => {
+          const isCur = i === cur;
+          const show = list[i] || (isCur ? st.hover : null);
+          return `<div class="cs${isCur ? ' target' : ''}${isCur && st.hover ? ' hovering' : ''}">
+            <span class="cs-ic">${show ? champIcon(show, 64) : `<span class="cs-n">${i + 1}</span>`}</span>
+            <span class="cs-tx"><span class="cs-pl">${i + 1}. pick</span><span class="cs-ch">${show ? esc(champName(show)) : isCur ? 'Vybírá se' : ''}</span></span></div>`;
+        }).join('');
+        html += `<div class="cd-roster">${roles.map((r) => {
+          const p = pl(side, r);
+          return `<span class="rr">${roleIcon(r, 'xs')}<span class="nm">${esc(p?.username || '')}</span>${p?.is_captain ? crown : ''}</span>`;
+        }).join('')}</div>`;
+      }
+      $(`#cd-${side}`).innerHTML = html;
     }
 
-    const taken = cdTaken(st);
-    const grid = $('#cd-grid');
-    if (turn) grid.style.setProperty('--side', `var(--${turn.side === 'BLUE' ? 'blue' : 'red'})`);
-    grid.querySelectorAll('.ct').forEach((b) => {
-      const off = taken.has(b.dataset.c);
-      b.classList.toggle('off', off);
-      b.classList.toggle('sel', !!turn && st.hover === b.dataset.c);
-      b.classList.toggle('can', myTurn && !off);
-      b.setAttribute('aria-disabled', String(!myTurn || off));
-    });
-
-    const lock = $('#cd-lock');
-    if (myTurn) {
-      const ban = turn.type === 'ban';
-      lock.innerHTML = `<button class="btn lg${ban ? ' ban' : ''}" data-lock ${st.hover ? '' : 'disabled'}>${st.hover
-        ? `${ban ? 'Zabanovat' : 'Vybrat'} ${esc(champName(st.hover))}` : ban ? 'Vyber championa k banu' : 'Vyber championa'}</button>
-        <p class="hint">${ban ? 'Když čas vyprší, zabanuje se označený champion. Bez označení ban propadne.'
-          : 'Když čas vyprší, vybere se označený champion. Bez označení náhodný.'}</p>`;
-    } else if (turn) {
-      lock.innerHTML = `<p class="hint">${mine ? 'Na řadě je soupeř.' : 'Bany a picky za celý tým dělá kapitán. Domluvte se ve voice.'}</p>`;
-    } else lock.innerHTML = '';
+    // ── střed podle fáze
+    const center = $('#cd-center');
+    if (st.phase === 'draft') {
+      if (center.dataset.mode !== 'draft') cdBuildGrid(center);
+      const taken = cdTaken(st);
+      const grid = $('#cd-grid');
+      grid.style.setProperty('--side', sideVarOf(turn.side));
+      grid.querySelectorAll('.ct').forEach((b) => {
+        const off = taken.has(b.dataset.c);
+        b.classList.toggle('off', off);
+        b.classList.toggle('sel', st.hover === b.dataset.c);
+        b.classList.toggle('can', myTurn && !off);
+        b.setAttribute('aria-disabled', String(!myTurn || off));
+      });
+      const lock = $('#cd-lock');
+      if (myTurn) {
+        const ban = turn.type === 'ban';
+        lock.innerHTML = `<button class="btn lg${ban ? ' ban' : ''}" data-lock ${st.hover ? '' : 'disabled'}>${st.hover
+          ? `${ban ? 'Zabanovat' : 'Vybrat'} ${esc(champName(st.hover))}` : ban ? 'Vyber championa k banu' : 'Vyber championa'}</button>
+          <p class="hint">${ban ? 'Když čas vyprší, zabanuje se označený champion. Bez označení ban propadne.'
+            : 'Když čas vyprší, vybere se označený champion. Bez označení náhodný.'}</p>`;
+      } else {
+        lock.innerHTML = `<p class="hint">${mine ? 'Na řadě je soupeř.' : 'Bany a picky za celý tým dělá kapitán. Domluvte se ve voice.'}</p>`;
+      }
+    } else if (st.phase === 'ready') {
+      center.dataset.mode = 'ready';
+      const me = mine && st.ready[mine];
+      center.innerHTML = `<div class="cd-panel">
+        <p class="cd-lead">${mine ? 'Draftuješ za celý tým: 10 banů a 10 picků střídavě se soupeřem, na každý krok máš '
+          : 'Bany a picky za celý tým dělá kapitán, na každý krok má '}${S.config.timers.champPick} s.
+          Po posledním picku kapitáni rozdělí championy do rolí.</p>
+        ${mine ? (me
+          ? `<button class="btn lg ghost" data-ready="0">Ještě nejsem připraven</button><p class="hint">Čeká se na kapitána soupeře.</p>`
+          : '<button class="btn lg" data-ready="1">Připraven</button>')
+          : '<p class="hint">Draft začne, až oba kapitáni dají Připraven.</p>'}</div>`;
+    } else if (st.phase === 'roles') {
+      center.dataset.mode = 'roles';
+      if (mine) {
+        const my = st.roles[mine] || {};
+        const sent = st.submitted[mine];
+        const picks = st.picks[mine].filter(Boolean);
+        const complete = roles.every((r) => my[r]) && new Set(roles.map((r) => my[r])).size === roles.length;
+        center.innerHTML = `<div class="cr${sent ? ' sent' : ''}" style="--side:${sideVarOf(mine)}">
+          <p class="cd-lead">${sent ? 'Tvoje rozdělení je odeslané. Soupeř ho uvidí, až potvrdí i on.' : 'Ke každému hráči přiřaď championa. Soupeř tvoje rozdělení uvidí, až oba potvrdíte.'}</p>
+          ${roles.map((r) => {
+            const p = pl(mine, r);
+            return `<div class="cr-row"><span class="cr-who">${roleIcon(r)}<span class="nm">${esc(p?.username || '')}</span></span>
+              <div class="cr-opts">${picks.map((c) => {
+                const on = my[r] === c;
+                const used = !on && Object.values(my).includes(c);
+                return `<button class="cr-ch${on ? ' on' : ''}${used ? ' used' : ''}" data-assign="${r}" data-champ="${esc(c)}" aria-pressed="${on}" ${sent ? 'aria-disabled="true"' : ''} title="${esc(champName(c))}">
+                  ${champIcon(c, 44)}<span>${esc(champName(c))}</span></button>`;
+              }).join('')}</div></div>`;
+          }).join('')}
+          <div class="cr-acts">${sent
+            ? `<button class="btn lg ghost" data-unsubmit>Změnit</button><p class="hint">${st.submitted[mine === 'BLUE' ? 'RED' : 'BLUE'] ? '' : 'Čeká se na kapitána soupeře.'}</p>`
+            : `<button class="btn lg" data-submit ${complete ? '' : 'disabled'}>Potvrdit role</button>
+               <p class="hint">Když čas vyprší, nerozdělení championi se doplní v pořadí picků a role se potvrdí.</p>`}</div></div>`;
+      } else {
+        center.innerHTML = `<div class="cd-panel"><p class="cd-lead">Kapitáni teď rozdělují vybrané championy do rolí.
+          Kdo hraje jakého championa, se ukáže, až oba rozdělení potvrdí.</p></div>`;
+      }
+    } else {
+      center.dataset.mode = 'done';
+      center.innerHTML = '';
+    }
     tick();
   }
 
@@ -688,7 +767,7 @@
     const statsOf = (p) => (done ? p : pending?.stats?.[p.user_id] || null);
     const cd = m.champDraft;
     const cdLive = !!(cd && !cd.done && m.status === 'in_progress');
-    const drafted = (p) => (cd?.done ? cd.picks[p.team]?.[p.role] || null : null);
+    const drafted = (p) => (cd?.done ? cd.roles[p.team]?.[p.role] || null : null);
 
     const mp = (p, pos) => {
       if (!p) return `<div class="mp ${pos}"></div>`;
@@ -1543,11 +1622,16 @@
   socket.on('champ_state', (st) => {
     syncTime(st.serverNow);
     const viewing = !!$('#cd') && String(S.matchId) === String(st.matchId);
-    const myTurn = st.turn && S.me && st.captains[st.turn.side] === S.me.id;
-    if (myTurn && S.cdBeep !== `${st.matchId}:${st.step}`) {
-      S.cdBeep = `${st.matchId}:${st.step}`;
-      beep();
-      if (!viewing) toast(`Jsi na řadě v draftu championů, zápas #${st.matchId}`, 'info');
+    const mySide = S.me && (st.captains.BLUE === S.me.id ? 'BLUE' : st.captains.RED === S.me.id ? 'RED' : null);
+    // kapitánovi pípne, když na něm něco čeká (tah v draftu, rozdělení rolí); mimo stránku zápasu i oznámení
+    let need = null;
+    if (mySide && st.phase === 'draft' && st.turn?.side === mySide) need = [`${st.step}`, 'Jsi na řadě v draftu championů'];
+    else if (mySide && st.phase === 'roles' && !st.submitted[mySide]) need = ['roles', 'Rozděl championy do rolí'];
+    else if (mySide && st.phase === 'ready' && !st.ready[mySide]) need = ['ready', 'Draft championů čeká na tvoje Připraven'];
+    if (need && S.cdBeep !== `${st.matchId}:${need[0]}`) {
+      S.cdBeep = `${st.matchId}:${need[0]}`;
+      if (need[0] !== 'ready') beep();
+      if (!viewing) toast(`${need[1]}, zápas #${st.matchId}`, 'info');
     }
     if (!viewing || st.done) return;      // konec draftu přinese match_update
     S.cd = st;

@@ -15,10 +15,12 @@ Node.js aplikace (Express + Socket.IO + SQLite + discord.js). Web i bot běží 
   - 4 kola na přeskáčku: kapitán vybere hráče z role, druhý hráč téže role automaticky připadne soupeři.
   - 30 s na každou volbu, po vypršení se volí náhodně.
   - Chat **pro všechny** a **týmový chat**.
-- **Draft championů** – hned po draftu hráčů, přímo na stránce zápasu. Turnajový draft jako v klientu (tournament draft):
-  6 banů (B R B R B R), 6 picků (B R R B B R), 4 bany (R B R B), 4 picky (R B B R). Jedna hra, bez fearless.
-  - Za celý tým banuje a vybírá **kapitán**; u picku zvolí, pro kterou roli championa bere (jinak první volná), a kdykoli prohodí championy mezi svými hráči.
-  - 30 s na krok (`CHAMP_PICK_SECONDS`). Po vypršení se zamkne označený champion, jinak ban propadne / pick je náhodný.
+- **Draft championů** – po draftu hráčů na stránce zápasu. Turnajový draft jako v klientu (tournament draft), jedna hra, bez fearless.
+  - **Příprava**: draft začne, až oba kapitáni dají **Připraven** (bez časového limitu, do té doby se dá vzít zpět).
+  - **Bany a picky**: 6 banů (B R B R B R), 6 picků (B R R B B R), 4 bany (R B R B), 4 picky (R B B R). Za celý tým banuje a vybírá **kapitán**.
+    30 s na krok (`CHAMP_PICK_SECONDS`); po vypršení se zamkne označený champion, jinak ban propadne / pick je náhodný.
+  - **Role**: po posledním picku každý kapitán přiřadí svých 5 championů hráčům a potvrdí. Soupeř jeho rozdělení nevidí,
+    výsledek se ukáže všem až po potvrzení obou. 90 s (`CHAMP_ROLES_SECONDS`), po vypršení se nerozdělení championi doplní v pořadí picků.
   - Lobby v klientu je pak **Blind Pick** a každý si vezme championa z draftu. Výsledek jde nahrát až po dokončení draftu
     a když replay ukáže jiného championa, než byl v draftu, zápas to u hráče zobrazí.
 - **Zápas** – vygeneruje se název lobby + heslo, bot vytvoří 2 voice roomky (BLUE/RED), pošle hráčům odkazy do DM a zobrazí je i na webu.

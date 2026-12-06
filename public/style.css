@@ -775,8 +775,6 @@ button.opgg { border: 0; background: none; cursor: pointer; font-family: inherit
   border: 1px solid var(--line); text-align: left; min-width: 0; transition: border-color .15s, background .15s; }
 .cd-team.blue .cs { box-shadow: inset 3px 0 0 var(--side); }
 .cd-team.red .cs { flex-direction: row-reverse; text-align: right; padding: 0 9px 0 12px; box-shadow: inset -3px 0 0 var(--side); }
-button.cs { cursor: pointer; }
-button.cs:hover { background: var(--hover); }
 .cs-ic { width: 64px; height: 64px; flex-shrink: 0; border-radius: 12px; display: grid; place-items: center; background: var(--nav); overflow: hidden; }
 .cs-ic .champ { border-radius: 12px; }
 .cs-ic .ri { width: 26px; height: 26px; color: var(--faint); }
@@ -792,11 +790,51 @@ button.cs:hover { background: var(--hover); }
 .cs.target .cs-ch { color: var(--side); font-family: inherit; font-weight: 500; font-size: 14px; }
 .cs.hovering .cs-ic .champ { opacity: .6; }
 .cs.hovering .cs-ch { color: var(--text); font: 600 15px/1.25 var(--display); }
-.cs.swapsel { border-color: var(--accent); background: var(--hover); }
-.cs-hint { margin: 2px 4px 0; font-size: 12px; color: var(--muted); }
-.cd-team.red .cs-hint { text-align: right; }
 
 .cd-center { min-width: 0; display: grid; gap: 12px; }
+.cd-chip { display: flex; margin-top: 6px; }
+.cd-chip:empty { display: none; }
+.cd-cap.red .cd-chip { justify-content: flex-end; }
+.cs-n { font: 700 20px var(--display); color: var(--faint); }
+.cs-ch .crown { margin-left: 5px; vertical-align: -1px; }
+.cs-ch .crown .ic { width: 15px; height: 15px; }
+.cd-roster { display: grid; gap: 6px; margin-top: 8px; padding: 12px 14px; border-radius: 14px; border: 1px dashed var(--line); font-size: 13px; color: var(--muted); }
+.rr { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.rr .crown .ic { width: 13px; height: 13px; margin-left: 4px; }
+.cd-team.red .rr { flex-direction: row-reverse; }
+.cd-team.red .rr .ri.xs { margin: 0 0 0 5px; }
+.cd-team.red .rr .crown .ic { margin: 0 4px 0 0; }
+
+/* příprava a rozdělení rolí ve středu draftu */
+.cd-panel { display: grid; justify-items: center; align-content: center; gap: 18px; min-height: 360px; padding: 24px; text-align: center;
+  border-radius: 18px; border: 1px dashed var(--line); }
+.cd-panel .btn { min-width: 260px; }
+.cd-panel .hint { margin-top: -6px; }
+.cd-lead { max-width: 52ch; color: var(--muted); line-height: 1.55; }
+.cr { display: grid; gap: 8px; }
+.cr > .cd-lead { margin: 0 auto 6px; text-align: center; }
+.cr-row { display: grid; grid-template-columns: 170px minmax(0, 1fr); align-items: center; gap: 12px; padding: 8px 10px 8px 14px; border-radius: 14px; background: var(--bg); border: 1px solid var(--line); }
+.cr-who { display: flex; align-items: center; gap: 10px; min-width: 0; font-weight: 600; }
+.cr-who .ri { width: 22px; height: 22px; }
+.cr-opts { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+.cr-ch { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 2px 4px; border: 1px solid transparent; border-radius: 12px; background: transparent; cursor: pointer; min-width: 0; }
+.cr-ch span { width: 100%; font-size: 11px; color: var(--muted); text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cr-ch .champ { opacity: .5; transition: opacity .12s; }
+.cr-ch:hover { background: var(--hover); }
+.cr-ch:hover .champ { opacity: 1; }
+.cr-ch.used .champ { opacity: .22; filter: grayscale(1); }
+.cr-ch.on { border-color: var(--side); background: color-mix(in srgb, var(--side) 12%, transparent); }
+.cr-ch.on .champ { opacity: 1; filter: none; }
+.cr-ch.on span { color: var(--text); }
+.cr.sent .cr-ch { cursor: default; }
+.cr.sent .cr-ch:not(.on) { display: none; }
+.cr.sent .cr-opts { grid-template-columns: minmax(0, 1fr); }
+.cr.sent .cr-ch.on { flex-direction: row; gap: 12px; padding: 4px 12px 4px 4px; justify-self: start; max-width: 100%; }
+.cr.sent .cr-ch.on span { font-size: 14px; font-weight: 600; text-align: left; }
+.cr-acts { display: grid; justify-items: center; margin-top: 8px; }
+.cr-acts .btn { min-width: 260px; }
+.cr-acts .hint { margin-top: 8px; }
+.cr-acts .hint:empty { display: none; }
 .cd-q { width: 100%; height: 44px; font-size: 15px; }
 .cg { display: grid; grid-template-columns: repeat(auto-fill, minmax(74px, 1fr)); gap: 6px; height: 434px; overflow-y: auto; align-content: start;
   padding: 4px; margin: 0 -4px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
@@ -856,6 +894,9 @@ button.cs:hover { background: var(--hover); }
   .cd-team.blue { grid-area: a; }
   .cd-team.red { grid-area: b; }
   .cd-center { grid-area: c; margin-top: 6px; }
+  /* příprava a rozdělení rolí: tlačítka nahoru, týmy pod ně */
+  .cd[data-phase="ready"] .cd-body, .cd[data-phase="roles"] .cd-body { grid-template-areas: "c c" "a b"; }
+  .cd[data-phase="ready"] .cd-center, .cd[data-phase="roles"] .cd-center { margin: 0 0 6px; }
   .cd-team { gap: 6px; }
   .cs { height: 54px; gap: 8px; padding: 0 8px 0 6px; border-radius: 12px; }
   .cd-team.red .cs { padding: 0 6px 0 8px; }
@@ -870,6 +911,12 @@ button.cs:hover { background: var(--hover); }
   .ct img { width: 46px; height: 46px; border-radius: 10px; }
   .ct span { font-size: 10.5px; }
   .cd-lock .btn { min-width: 0; width: 100%; }
+  .cd-panel { min-height: 0; padding: 20px 16px; }
+  .cd-panel .btn, .cr-acts .btn { min-width: 0; width: 100%; }
+  .cd-roster { padding: 10px; font-size: 12px; }
+  .cr-row { grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 8px; }
+  .cr-ch .champ { width: 40px !important; height: 40px !important; }
+  .cr.sent .cr-row { grid-template-columns: minmax(0, 1fr) auto; }
   .bans-strip { grid-template-columns: 1fr 1fr; }
   .bans-strip > .faint { display: none; }
   .bans-strip .bs { gap: 3px; }
