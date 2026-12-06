@@ -22,7 +22,7 @@ Node.js aplikace (Express + Socket.IO + SQLite + discord.js). Web i bot běží 
   - **Příprava**: draft začne, až oba kapitáni dají **Připraven** (do té doby se dá vzít zpět).
   - **Povinný voice**: když bot založí voice roomky, kapitán může dát Připraven, jen když je **celý jeho tým právě v roomce týmu**
     (web ukazuje u každého hráče „ve voice“ / „není ve voice“). Když někdo odejde, Připraven jeho týmu se zruší.
-    Kdo se do **5 minut** (`VOICE_JOIN_SECONDS`) od založení roomek ani jednou nepřipojí, kvůli tomu se zápas **automaticky zruší**
+    Kdo se do **3 minut** (`VOICE_JOIN_SECONDS`) od založení roomek ani jednou nepřipojí, kvůli tomu se zápas **automaticky zruší**
     (elo beze změny), roomky se smažou a hráči, kteří se připojili, se vrátí do fronty na začátek pořadí. Kdo se nepřipojil, do fronty se nevrací.
     Testovací boti se počítají jako připojení. Vypnutí: `REQUIRE_VOICE=false`. Bez bota (bez roomek) se voice nevyžaduje.
   - **Bany a picky**: 6 banů (B R B R B R), 6 picků (B R R B B R), 4 bany (R B R B), 4 picky (R B B R). Za celý tým banuje a vybírá **kapitán**.
@@ -32,6 +32,9 @@ Node.js aplikace (Express + Socket.IO + SQLite + discord.js). Web i bot běží 
   - Lobby v klientu je pak **Blind Pick** a každý si vezme championa z draftu. Výsledek jde nahrát až po dokončení draftu
     a když replay ukáže jiného championa, než byl v draftu, zápas to u hráče zobrazí.
 - **Zápas** – vygeneruje se název lobby + heslo, bot vytvoří 2 voice roomky (BLUE/RED), pošle hráčům odkazy do DM a zobrazí je i na webu.
+  - **Zakladatel lobby**: web vylosuje jednoho hráče, který není kapitán (přednostně člověk, ne testovací bot). Ten ve hře založí vlastní hru
+    s vygenerovaným názvem a heslem, ostatní se připojí. Na stránce zápasu i v DM je vidět, kdo to je. Když nereaguje,
+    kapitán nebo admin vylosuje jiného (tlačítko **Vybrat jiného**).
 - **Výsledek** – kapitán vítězného týmu nahraje `.rofl`. Web z něj přečte vítěze a statistiky (champion, KDA, CS, gold, damage, vision), zkontroluje, že hráči a strany sedí s draftem. Kapitán poraženého týmu výsledek **potvrdí** (nebo rozporuje → řeší admin). Pak se zapíšou statistiky, přepočítá elo (Elo, K=32, start 1000) a bot smaže voice roomky.
 - **Bonus za výkon** – každý hráč dostane z replaye hodnocení 0–10 proti hráči na stejné roli u soupeře (váhy podle role: damage, CS,
   smrti, kill participation, vision). Elo týmu se podle něj přerozdělí: (hodnocení − průměr týmu) × `ELO_PERF_WEIGHT` (1), nejvýš ±`ELO_PERF_CAP` (4),

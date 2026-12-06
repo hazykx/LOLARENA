@@ -443,6 +443,29 @@ function randomPassword(n = 6) {
   return Array.from({ length: n }, () => abc[crypto.randomInt(abc.length)]).join('');
 }
 
+// Kdo ve hře založí lobby: náhodný hráč, který není kapitán (přednostně člověk, ne testovací bot)
+function pickLobbyHost(matchId, exclude = []) {
+  const rows = db.prepare('SELECT user_id FROM match_players WHERE match_id = ? AND is_captain = 0').all(matchId)
+    .map((r) => r.user_id).filter((id) => !exclude.includes(id));
+  const humans = rows.filter((id) => !isBot(id));
+  const pool = humans.length ? humans : rows;
+  return pool.length ? pool[crypto.randomInt(pool.length)] : null;
+}
+
+// Kapitán nebo admin: vylosovat jiného zakladatele lobby (třeba když ten první nereaguje)
+function rerollLobbyHost(matchId, byId, isAdminUser) {
+  const m = db.prepare('SELECT * FROM matches WHERE id = ?').get(matchId);
+  if (!m || m.status !== 'in_progress') throw Object.assign(new Error('Zápas už neběží.'), { status: 400 });
+  if (!isAdminUser && byId !== m.blue_captain && byId !== m.red_captain) throw Object.assign(new Error('Jiného zakladatele lobby vybírá kapitán.'), { status: 403 });
+  const host = pickLobbyHost(matchId, m.lobby_host ? [m.lobby_host] : []);
+  if (!host) throw Object.assign(new Error('Není koho jiného vybrat.'), { status: 400 });
+  db.prepare('UPDATE matches SET lobby_host = ? WHERE id = ?').run(host, matchId);
+  const name = (id) => db.prepare('SELECT username FROM users WHERE id = ?').pluck().get(id) || id;
+  bot.dm(host, bot.lobbyHostText({ ...m, lobby_host: host }, true) + `\n(Vybral tě ${name(byId)} místo ${m.lobby_host ? name(m.lobby_host) : 'původního hráče'}.)`);
+  emitMatchUpdate(matchId);
+  return { host, username: name(host) };
+}
+
 function finishDraft(d) {
   clearTimeout(d.timer);
   d.phase = 'done';
@@ -462,6 +485,7 @@ function finishDraft(d) {
     for (const t of ['A', 'B']) {
       for (const p of d.teams[t]) ins.run(matchId, p.userId, d.side[t], p.role, p.captain ? 1 : 0, p.round, p.picked ? 1 : 0);
     }
+    db.prepare('UPDATE matches SET lobby_host = ? WHERE id = ?').run(pickLobbyHost(matchId), matchId);
     return matchId;
   });
   const matchId = create();
@@ -563,7 +587,7 @@ const anyInGame = (pred) => [...userState.keys()].some(pred);
 module.exports = {
   requeue,
   init, joinQueue, leaveQueue, queueSnapshot, broadcastQueue, getUserStatus,
-  respondReady, draftJoin, draftAction, draftChat, emitMatchUpdate, emitMeChanged, onConnect, onDisconnect,
+  respondReady, draftJoin, draftAction, draftChat, emitMatchUpdate, emitMeChanged, rerollLobbyHost, onConnect, onDisconnect,
   userRoom, isInQueue: (uid) => queue.some((e) => e.userId === uid),
   isBot, removeFromQueue, anyInGame, draftUserIds, refreshDrafts, kick, onlineUserIds,
 };

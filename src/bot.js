@@ -395,6 +395,7 @@ async function createMatchVoice(match, teams) {
       dm(uid, [
         `🎮 **Zápas #${match.id} je připraven** – hraješ za **${side}**`,
         `Lobby: \`${match.lobby_name}\`  ·  Heslo: \`${match.lobby_password}\``,
+        lobbyHostText(match, match.lobby_host === uid),
         `Voice: ${result[side].invite}`,
         `Scout soupeřů: <${config.baseUrl}/#/match/${match.id}/scout>`,
         `Detail: ${config.baseUrl}/#/match/${match.id}`,
@@ -403,6 +404,16 @@ async function createMatchVoice(match, teams) {
   }
   announce(`🎮 Zápas **#${match.id}** začíná – ${config.baseUrl}/#/match/${match.id}`);
   return result;
+}
+
+// Kdo zakládá lobby (řádek do DM)
+function lobbyHostText(match, isHost) {
+  if (!match.lobby_host) return 'Lobby zakládá kapitán Blue týmu.';
+  if (isHost) {
+    return `🏁 **Lobby zakládáš ty.** V klientu vytvoř vlastní hru: Summoner's Rift, 5 na 5, Blind Pick, název \`${match.lobby_name}\`, heslo \`${match.lobby_password}\`.`;
+  }
+  const name = db.prepare('SELECT username FROM users WHERE id = ?').pluck().get(match.lobby_host) || match.lobby_host;
+  return `Lobby zakládá **${name}**, připoj se do něj podle názvu a hesla.`;
 }
 
 async function deleteMatchVoice(voiceJson) {
@@ -434,7 +445,7 @@ async function stop() {
 }
 
 module.exports = {
-  start, stop, dm, announce, voiceReady: () => ready && !!config.discord.guildId, notifyReadyCheck, syncVoice, _alert: { missingRoles, alertText }, readyDone, queueChanged, createMatchVoice, deleteMatchVoice,
+  start, stop, dm, announce, lobbyHostText, voiceReady: () => ready && !!config.discord.guildId, notifyReadyCheck, syncVoice, _alert: { missingRoles, alertText }, readyDone, queueChanged, createMatchVoice, deleteMatchVoice,
   // pro testy bez skutečného Discordu
   _test: { panelPayload, onInteraction, readyMsgs, selfTestAlert, ensureEmojis, ensurePanel, setEmoji(r, e) { EMO[r] = e; }, fake(c) { client = c; ready = true; D(); }, setPanel(p) { panel = p; } },
 };

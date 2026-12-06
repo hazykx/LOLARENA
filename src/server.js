@@ -387,6 +387,7 @@ app.get('/api/matches/:id', wrap(async (req) => {
       blueCaptain: m.blue_captain, redCaptain: m.red_captain,
       created_at: m.created_at, finished_at: m.finished_at, duration: m.game_duration,
       lobby: (me || admin) && live ? { name: m.lobby_name, password: m.lobby_password } : null,
+      lobbyHost: m.lobby_host ? { id: m.lobby_host, username: players.find((p) => p.user_id === m.lobby_host)?.username || m.lobby_host } : null,
       voice: live && voice ? (admin ? voice : myTeam ? { [myTeam]: voice[myTeam] } : null) : null,
       pending: pending && (me || admin) ? { winner: pending.winner, duration: pending.duration, stats: pending.stats } : null,
       reportedBy: m.reported_by, loserCaptain, draftLog: draft?.log || [],
@@ -450,6 +451,7 @@ app.post('/api/matches/:id/dispute', auth, wrap((req) => results.disputeResult(N
 app.post('/api/matches/:id/cancel-vote', auth, wrap((req) => (
   results.voteCancel(Number(req.params.id), req.user.id, req.body?.vote !== false, req.body?.reason)
 )));
+app.post('/api/matches/:id/lobby-host', auth, wrap((req) => game.rerollLobbyHost(Number(req.params.id), req.user.id, isAdmin(req.user.id))));
 app.post('/api/matches/:id/leave', auth, wrap((req) => results.leaveMatch(Number(req.params.id), req.user.id)));
 app.post('/api/matches/:id/cancel', auth, wrap((req) => {
   if (!isAdmin(req.user.id)) throw Object.assign(new Error('Jen pro adminy.'), { status: 403 });

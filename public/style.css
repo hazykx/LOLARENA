@@ -310,6 +310,15 @@ a.nm:hover { color: var(--accent); }
 .mhead { display: flex; align-items: center; gap: 14px; margin-bottom: 24px; flex-wrap: wrap; }
 .mhead .sp { flex: 1; }
 .lobby { display: grid; grid-template-columns: 1fr 1fr 200px; gap: 12px; }
+/* kdo zakládá lobby ve hře */
+.lhost { display: flex; align-items: center; gap: 14px; margin-bottom: 12px; padding: 14px 16px 14px 14px; border-radius: 18px; background: var(--nav); border: 1px solid var(--line); }
+.lhost.me { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--nav)); }
+.lh-ic { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: 12px; background: var(--hover); color: var(--muted); }
+.lhost.me .lh-ic { color: var(--accent); }
+.lh-ic .ic { width: 20px; height: 20px; }
+.lh-tx { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.lh-tx b { font: 700 16px var(--display); }
+.lh-tx span { font-size: 13px; color: var(--muted); }
 .field { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 76px; padding: 0 12px 0 20px; border-radius: 18px; background: var(--nav); border: 1px solid var(--line); min-width: 0; }
 .field small { display: block; font-size: 12px; color: var(--muted); }
 .field strong { display: block; font: 700 19px var(--display); letter-spacing: .02em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

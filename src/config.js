@@ -57,7 +57,7 @@ module.exports = {
     draftPick: Number(process.env.PICK_SECONDS) || 30,
     champPick: Number(process.env.CHAMP_PICK_SECONDS) || 30,   // draft championů: čas na jeden ban / pick
     champRoles: Number(process.env.CHAMP_ROLES_SECONDS) || 90,  // draft championů: rozdělení championů do rolí
-    voiceJoin: Number(process.env.VOICE_JOIN_SECONDS) || 300,   // na připojení celého týmu do voice před draftem championů
+    voiceJoin: Number(process.env.VOICE_JOIN_SECONDS) || 180,   // na připojení celého týmu do voice před draftem championů
     disconnectGrace: Number(process.env.DISCONNECT_GRACE_SECONDS) || 60,
   },
 

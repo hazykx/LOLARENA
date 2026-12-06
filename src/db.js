@@ -137,6 +137,7 @@ addColumn('matches', 'champ_draft_json', 'TEXT'); // draft championů (bany a pi
 addColumn('matches', 'elo_rules', 'INTEGER');       // 2 = elo i za výkon (zápasy od zavedení), jinak jen výsledek
 addColumn('match_players', 'perf', 'REAL');         // hodnocení výkonu 0–10
 addColumn('match_players', 'perf_bonus', 'INTEGER'); // bonus ela za výkon
+addColumn('matches', 'lobby_host', 'TEXT');          // hráč (ne kapitán), který ve hře zakládá lobby
 addColumn('matches', 'leave_forgiven_at', 'INTEGER');  // admin odpustil opuštění: elo se vrátí, do pauz se nepočítá
 addColumn('matches', 'leave_forgiven_by', 'TEXT');
 db.exec('UPDATE users SET discord_name = username WHERE discord_name IS NULL');

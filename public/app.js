@@ -18,6 +18,7 @@
     copy: svg('<rect x="8.5" y="8.5" width="11" height="11" rx="2.5"/><path d="M15.5 8.5V6.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/>'),
     out: svg('<path d="M14 4.5h3a2.5 2.5 0 0 1 2.5 2.5v10a2.5 2.5 0 0 1-2.5 2.5h-3M10 16l-4-4 4-4M6 12h9.5"/>'),
     send: svg('<path d="M5 12h13M13 6l6 6-6 6"/>'),
+    flag: svg('<path d="M6.5 20V4.5M6.5 5.5h11l-2.5 4 2.5 4h-11"/>'),
     star: svg('<path d="M12 4.5l2.3 4.7 5.2.8-3.8 3.6.9 5.1-4.6-2.4-4.6 2.4.9-5.1L4.5 10l5.2-.8z"/>'),
     x: svg('<path d="M7 7l10 10M17 7 7 17"/>'),
     plus: svg('<path d="M12 6v12M6 12h12"/>'),
@@ -753,9 +754,6 @@
       center.innerHTML = `<div class="cd-panel">
         ${vc ? `<p class="cd-lead">${voiceTimer ? `Než začne draft, musí být oba týmy ve svých voice roomkách. Pokud se někdo do ${voiceLimit()} nepřipojí, zápas se zruší a ostatní se vrátí do fronty.`
           : 'Všichni se připojili. Připraven jde dát, jen když je celý tým ve voice.'}</p>` : ''}
-        <p class="cd-lead">${mine ? 'Draftuješ za celý tým: 10 banů a 10 picků střídavě se soupeřem, na každý krok máš '
-          : 'Bany a picky za celý tým dělá kapitán, na každý krok má '}${S.config.timers.champPick} s.
-          Po posledním picku kapitáni rozdělí championy do rolí.</p>
         ${voiceBtn}
         ${mine ? (me
           ? `<button class="btn lg ghost" data-ready="0">Ještě nejsem připraven</button><p class="hint">Čeká se na kapitána soupeře.</p>`
@@ -903,7 +901,15 @@
       if (myVoice) voice = `<a class="btn voice" href="${esc(myVoice.invite)}" target="_blank" rel="noopener">${IC.voice}Voice</a>`;
       else if (m.voice && v.isAdmin) voice = `<div class="field">${Object.entries(m.voice).map(([s, x]) => `<a class="btn sm ghost" href="${esc(x.invite)}" target="_blank" rel="noopener">${sideName(s)}</a>`).join('')}</div>`;
       else voice = '<div class="field off">Voice zatím není</div>';
-      lobby = `<div class="lobby">
+      const host = m.lobbyHost;
+      const meHost = host && S.me && host.id === S.me.id;
+      const canReroll = host && m.status === 'in_progress' && (v.captainSide || v.isAdmin);
+      const hostBox = host ? `<div class="lhost${meHost ? ' me' : ''}"><span class="lh-ic">${IC.flag}</span>
+          <div class="lh-tx">${meHost
+            ? '<b>Lobby zakládáš ty</b><span>V klientu vytvoř vlastní hru: Summoner\'s Rift, 5 na 5, Blind Pick, s názvem a heslem níže. Ostatní se připojí sami.</span>'
+            : `<b>Lobby zakládá ${esc(host.username)}</b><span>Až ho založí, najdi hru v klientu podle názvu a připoj se s heslem.</span>`}</div>
+          ${canReroll ? '<button class="btn sm ghost" id="lh-reroll">Vybrat jiného</button>' : ''}</div>` : '';
+      lobby = `${hostBox}<div class="lobby">
         <div class="field"><div style="min-width:0"><small>Název hry</small><strong>${esc(m.lobby.name)}</strong></div>
           <button class="btn bare icon" data-copy="${esc(m.lobby.name)}" title="Kopírovat" aria-label="Kopírovat název">${IC.copy}</button></div>
         <div class="field"><div style="min-width:0"><small>Heslo</small><strong>${esc(m.lobby.password)}</strong></div>
@@ -913,7 +919,8 @@
           ? `<button class="btn" data-scout="${v.myTeam === 'BLUE' ? 'RED' : 'BLUE'}">${IC.scout}Scout soupeře</button>
              <button class="btn ghost" data-scout="${v.myTeam}">Můj tým</button>`
           : ['BLUE', 'RED'].map((s) => `<button class="btn ghost" data-scout="${s}">${IC.scout}Scout ${sideName(s)}</button>`).join('')}
-          <span class="hint">${cd ? 'Lobby zakládá kapitán Blue týmu, typ hry Blind Pick. Každý si v něm vezme championa z draftu.' : 'Lobby zakládá kapitán Blue týmu.'}</span></div>`;
+          <span class="hint">${host ? (cd ? 'Typ hry Blind Pick, každý si vezme championa z draftu.' : '')
+            : cd ? 'Lobby zakládá kapitán Blue týmu, typ hry Blind Pick. Každý si v něm vezme championa z draftu.' : 'Lobby zakládá kapitán Blue týmu.'}</span></div>`;
     }
 
     // Kdo z hráčů právě streamuje (jen během hry)
@@ -1052,6 +1059,11 @@
       try { await api(url, { method: 'POST' }); toast(msg, 'success'); refreshMe(); viewMatch(id); } catch (e) { toast(e.message, 'error'); }
     };
     if ($('#confirm')) $('#confirm').onclick = act(`/api/matches/${id}/confirm`, 'Výsledek potvrzen');
+    if ($('#lh-reroll')) $('#lh-reroll').onclick = async () => {
+      if (!confirm(`Vylosovat místo ${m.lobbyHost.username} jiného hráče, který založí lobby?`)) return;
+      try { const r = await api(`/api/matches/${id}/lobby-host`, { method: 'POST' }); toast(`Lobby teď zakládá ${r.username}`, 'success'); viewMatch(id); }
+      catch (e) { toast(e.message, 'error'); }
+    };
     if ($('#ae-forgive')) $('#ae-forgive').onclick = async () => {
       if (!confirm(`Odpustit ${m.leftBy.username} opuštění? Dostane elo zpátky a zruší se mu pauza za opuštění.`)) return;
       try { const r = await api(`/api/admin/matches/${id}/forgive-leave`, { method: 'POST' }); toast(r.pauseCleared ? 'Odpuštěno, elo vráceno a pauza zrušena' : 'Odpuštěno, elo vráceno', 'success'); refreshMe(); viewMatch(id); }
