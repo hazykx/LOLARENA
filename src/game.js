@@ -111,6 +111,17 @@ function joinQueue(userId, role, source = 'web') {
   tryMatch();
 }
 
+// Návrat hráčů do fronty po automatickém zrušení zápasu (s původním časem = předností)
+function requeue(list) {
+  for (const e of list) {
+    if (!e.role || queue.some((q) => q.userId === e.userId) || userState.get(e.userId) || activeMatchId(e.userId)) continue;
+    if (!hasMainAccount(e.userId) || bans.get(e.userId)) continue;
+    queue.push({ userId: e.userId, role: e.role, joinedAt: e.joinedAt || Date.now(), discord: true });
+    io?.to(userRoom(e.userId)).emit('me_changed');
+  }
+  tryMatch();
+}
+
 function leaveQueue(userId) {
   const i = queue.findIndex((e) => e.userId === userId);
   if (i === -1) return false;
@@ -471,13 +482,17 @@ function finishDraft(d) {
     BLUE: d.teams[teamOfSide('BLUE')].map((p) => p.userId),
     RED: d.teams[teamOfSide('RED')].map((p) => p.userId),
   };
+  const cd = require('./champdraft');
+  if (bot.voiceReady?.()) cd.expectVoice(matchId);
   bot.createMatchVoice(m, teams)
     .then((voice) => {
-      if (!voice) return;
+      if (!voice) return cd.expectVoice(matchId, false);
       db.prepare('UPDATE matches SET voice_json = ? WHERE id = ?').run(JSON.stringify(voice), matchId);
+      require('./champdraft').setVoice(matchId, voice);   // od teď běží 5 minut na připojení do voice
+      bot.syncVoice();
       emitMatchUpdate(matchId);
     })
-    .catch((e) => console.error('[bot] voice', e.message));
+    .catch((e) => { cd.expectVoice(matchId, false); console.error('[bot] voice', e.message); });
 }
 
 function emitMatchUpdate(matchId) {
@@ -544,6 +559,7 @@ function removeFromQueue(pred) {
 const anyInGame = (pred) => [...userState.keys()].some(pred);
 
 module.exports = {
+  requeue,
   init, joinQueue, leaveQueue, queueSnapshot, broadcastQueue, getUserStatus,
   respondReady, draftJoin, draftAction, draftChat, emitMatchUpdate, onConnect, onDisconnect,
   userRoom, isInQueue: (uid) => queue.some((e) => e.userId === uid),

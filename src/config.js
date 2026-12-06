@@ -24,6 +24,7 @@ module.exports = {
     voiceCategoryId: process.env.DISCORD_VOICE_CATEGORY_ID || '',
     announceChannelId: process.env.DISCORD_ANNOUNCE_CHANNEL_ID || '',
     queueChannelId: process.env.DISCORD_QUEUE_CHANNEL_ID || '',   // jinak textová roomka "queue"
+    requireVoice: process.env.REQUIRE_VOICE !== 'false',          // před draftem championů musí být týmy ve voice roomkách
     // upozornění „Připoj se do queue, chybí …“, když je ve frontě aspoň QUEUE_ALERT_AT hráčů (0 = vypnuto)
     queueAlertAt: process.env.QUEUE_ALERT_AT != null ? Number(process.env.QUEUE_ALERT_AT) : 7,
     queueAlertChannelId: process.env.DISCORD_QUEUE_ALERT_CHANNEL_ID || '',   // jinak roomka s frontou
@@ -56,6 +57,7 @@ module.exports = {
     draftPick: Number(process.env.PICK_SECONDS) || 30,
     champPick: Number(process.env.CHAMP_PICK_SECONDS) || 30,   // draft championů: čas na jeden ban / pick
     champRoles: Number(process.env.CHAMP_ROLES_SECONDS) || 90,  // draft championů: rozdělení championů do rolí
+    voiceJoin: Number(process.env.VOICE_JOIN_SECONDS) || 300,   // na připojení celého týmu do voice před draftem championů
     disconnectGrace: Number(process.env.DISCONNECT_GRACE_SECONDS) || 60,
   },
 

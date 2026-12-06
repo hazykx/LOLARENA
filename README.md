@@ -19,7 +19,12 @@ Node.js aplikace (Express + Socket.IO + SQLite + discord.js). Web i bot běží 
   - 30 s na každou volbu, po vypršení se volí náhodně.
   - Chat **pro všechny** a **týmový chat**.
 - **Draft championů** – po draftu hráčů na stránce zápasu. Turnajový draft jako v klientu (tournament draft), jedna hra, bez fearless.
-  - **Příprava**: draft začne, až oba kapitáni dají **Připraven** (bez časového limitu, do té doby se dá vzít zpět).
+  - **Příprava**: draft začne, až oba kapitáni dají **Připraven** (do té doby se dá vzít zpět).
+  - **Povinný voice**: když bot založí voice roomky, kapitán může dát Připraven, jen když je **celý jeho tým právě v roomce týmu**
+    (web ukazuje u každého hráče „ve voice“ / „není ve voice“). Když někdo odejde, Připraven jeho týmu se zruší.
+    Kdo se do **5 minut** (`VOICE_JOIN_SECONDS`) od založení roomek ani jednou nepřipojí, kvůli tomu se zápas **automaticky zruší**
+    (elo beze změny), roomky se smažou a hráči, kteří se připojili, se vrátí do fronty na začátek pořadí. Kdo se nepřipojil, do fronty se nevrací.
+    Testovací boti se počítají jako připojení. Vypnutí: `REQUIRE_VOICE=false`. Bez bota (bez roomek) se voice nevyžaduje.
   - **Bany a picky**: 6 banů (B R B R B R), 6 picků (B R R B B R), 4 bany (R B R B), 4 picky (R B B R). Za celý tým banuje a vybírá **kapitán**.
     30 s na krok (`CHAMP_PICK_SECONDS`); po vypršení se zamkne označený champion, jinak ban propadne / pick je náhodný.
   - **Role**: po posledním picku každý kapitán přiřadí svých 5 championů hráčům a potvrdí. Soupeř jeho rozdělení nevidí,

@@ -20,12 +20,13 @@ const ROLES = config.roles;
 
 let io = null;
 let CH = [];                       // [{ id, alias, name }]
-const live = new Map();            // matchId → { st, timer, botTimer }
+const live = new Map();            // matchId → { st, timer, botTimer, voiceTimer }
 
 const userErr = (msg) => Object.assign(new Error(msg), { status: 400 });
 const isBot = (id) => String(id || '').startsWith('bot-');
 const stepMs = () => config.timers.champPick * 1000;
 const rolesMs = () => config.timers.champRoles * 1000;
+const voiceMs = () => config.timers.voiceJoin * 1000;
 
 function init(_io) {
   io = _io;
@@ -75,6 +76,9 @@ function publicState(matchId, st, viewerSide) {
   return {
     matchId: Number(matchId), order: STEPS, phase: st.phase, step: st.step, done, turn,
     ready: st.ready, submitted: st.submitted,
+    voice: st.voiceReq && st.phase === 'ready'
+      ? { deadline: st.voiceReq.deadline, present: st.voiceReq.present, joined: st.voiceReq.joined, allJoined: !!st.voiceReq.allJoined } : null,
+    voicePending: st.phase === 'ready' && voiceWaiting.has(Number(matchId)),
     deadline: timed ? st.deadline : null, duration: timed ? st.duration : null,
     hover: turn ? st.hover : null,
     bans: st.bans, picks: st.picks,
@@ -135,9 +139,103 @@ async function start(matchId) {
     bans: { [B]: [], [R]: [] }, picks: { [B]: [], [R]: [] }, roles: { [B]: {}, [R]: {} }, submitted: { [B]: false, [R]: false },
     captains: { [B]: m.blue_captain, [R]: m.red_captain }, history: [], createdAt: Date.now(),
   };
-  live.set(matchId, { st, timer: null, botTimer: null });
-  save(matchId, st);
+  live.set(matchId, { st, timer: null, botTimer: null, voiceTimer: null });
+  const vj = db.prepare('SELECT voice_json FROM matches WHERE id = ?').pluck().get(matchId);
+  if (vj) setVoice(matchId, JSON.parse(vj));   // roomky se založily dřív než draft
+  else save(matchId, st);
   botReady(matchId);
+}
+
+// ─────────── voice: před draftem musí být celé týmy ve svých voice roomkách ───────────
+// Do VOICE_JOIN_SECONDS (5 min) od založení roomek se musí každý hráč aspoň jednou připojit, jinak se zápas zruší
+// a kdo se připojil, vrací se do fronty. Kapitán dá Připraven, až je celý jeho tým právě ve voice. Boti se počítají jako připojení.
+const teamRows = (matchId) => db.prepare('SELECT user_id, team, role FROM match_players WHERE match_id = ?').all(matchId);
+const username = (id) => db.prepare('SELECT username FROM users WHERE id = ?').pluck().get(id) || id;
+
+// Mezi založením zápasu a vytvořením roomek (pár sekund) ještě nejde dát Připraven
+const voiceWaiting = new Set();
+function expectVoice(matchId, on = true) {
+  matchId = Number(matchId);
+  if (on && config.discord.requireVoice) { voiceWaiting.add(matchId); setTimeout(() => expectVoice(matchId, false), 60 * 1000).unref?.(); return; }
+  if (!voiceWaiting.delete(matchId)) return;
+  if (live.has(matchId)) { emit(matchId, live.get(matchId).st); botReady(matchId); }
+}
+
+function voiceMissing(matchId, st, side) {
+  if (!st.voiceReq) return [];
+  return teamRows(matchId).filter((p) => p.team === side && !isBot(p.user_id) && !st.voiceReq.present[side].includes(p.user_id))
+    .map((p) => p.user_id);
+}
+
+// Bot založil roomky: { BLUE: { channelId }, RED: { channelId } }
+function setVoice(matchId, voice) {
+  matchId = Number(matchId);
+  const d = live.get(matchId);
+  if (!config.discord.requireVoice || !d || d.st.phase !== 'ready' || d.st.voiceReq || !voice?.BLUE?.channelId || !voice?.RED?.channelId) return;
+  d.st.voiceReq = {
+    channels: { [B]: voice.BLUE.channelId, [R]: voice.RED.channelId },
+    deadline: Date.now() + voiceMs(), present: { [B]: [], [R]: [] }, joined: [],
+  };
+  voiceWaiting.delete(matchId);
+  for (const s of SIDES) if (voiceMissing(matchId, d.st, s).length) d.st.ready[s] = false;   // Připraven dané před založením roomek neplatí
+  armVoice(matchId);
+  save(matchId, d.st);
+  botReady(matchId);
+}
+
+function armVoice(matchId, minMs = 0) {
+  const d = live.get(matchId);
+  const vr = d?.st.voiceReq;
+  if (!vr || vr.allJoined) return;
+  vr.deadline = Math.max(vr.deadline, Date.now() + minMs);
+  clearTimeout(d.voiceTimer);
+  d.voiceTimer = setTimeout(() => voiceTimeout(matchId), vr.deadline - Date.now() + 300);
+}
+
+// Roomky sledovaných zápasů: channelId → { matchId, side } (pro bota)
+function voiceChannels() {
+  const out = new Map();
+  for (const [matchId, d] of live) {
+    const vr = d.st.voiceReq;
+    if (d.st.phase === 'ready' && vr) for (const s of SIDES) out.set(vr.channels[s], { matchId, side: s });
+  }
+  return out;
+}
+
+// Kdo je právě v roomce týmu (Discord ID)
+function voiceUpdate(matchId, side, userIds) {
+  const d = live.get(Number(matchId));
+  const vr = d?.st.voiceReq;
+  if (!vr || d.st.phase !== 'ready') return;
+  const team = new Set(teamRows(matchId).filter((p) => p.team === side).map((p) => p.user_id));
+  const present = userIds.filter((id) => team.has(id));
+  if (JSON.stringify(present) === JSON.stringify(vr.present[side])) return;
+  vr.present[side] = present;
+  for (const id of present) if (!vr.joined.includes(id)) vr.joined.push(id);
+  if (d.st.ready[side] && voiceMissing(matchId, d.st, side).length) d.st.ready[side] = false;   // někdo odešel
+  const everyone = teamRows(matchId).every((p) => isBot(p.user_id) || vr.joined.includes(p.user_id));
+  if (everyone && !vr.allJoined) { vr.allJoined = true; clearTimeout(d.voiceTimer); }          // zrušení už nehrozí
+  save(Number(matchId), d.st);
+  botReady(Number(matchId));
+}
+
+// Uplynulo 5 minut: kdo se vůbec nepřipojil, kvůli tomu se zápas zruší
+function voiceTimeout(matchId) {
+  const d = alive(matchId);
+  if (!d || d.st.phase !== 'ready' || !d.st.voiceReq) return;
+  const vr = d.st.voiceReq;
+  const players = teamRows(matchId);
+  const missing = players.filter((p) => !isBot(p.user_id) && !vr.joined.includes(p.user_id));
+  if (!missing.length) { vr.allJoined = true; save(matchId, d.st); return; }
+  const names = missing.map((p) => username(p.user_id));
+  const min = Math.round(voiceMs() / 60000);
+  const limit = voiceMs() < 60000 ? `${voiceMs() / 1000} s` : `${min} ${min === 1 ? 'minuty' : 'minut'}`;
+  const reason = `${names.join(', ')} ${missing.length === 1 ? 'se nepřipojil' : 'se nepřipojili'} do voice do ${limit}.`;
+  stop(matchId);
+  d.st.phase = 'cancelled';
+  persist(matchId, d.st);
+  const back = players.filter((p) => isBot(p.user_id) || vr.joined.includes(p.user_id));
+  require('./results').autoCancel(matchId, reason, back.map((p) => p.user_id), missing.map((p) => p.user_id));
 }
 
 // Po restartu serveru: rozdělané drafty pokračují, běžící krok dostane nový celý čas
@@ -149,7 +247,7 @@ function resume() {
     if (st.phase === 'done' || live.has(r.id)) continue;
     any = true;
     live.set(r.id, { st, timer: null, botTimer: null });
-    if (st.phase === 'ready') botReady(r.id);
+    if (st.phase === 'ready') { armVoice(r.id, 60 * 1000); botReady(r.id); }
     else if (st.phase === 'draft') armStep(r.id, stepMs());
     else armRoles(r.id, rolesMs());
   }
@@ -159,7 +257,7 @@ function resume() {
 function stop(matchId) {
   const d = live.get(Number(matchId));
   if (!d) return;
-  clearTimeout(d.timer); clearTimeout(d.botTimer);
+  clearTimeout(d.timer); clearTimeout(d.botTimer); clearTimeout(d.voiceTimer);
   live.delete(Number(matchId));
 }
 
@@ -180,14 +278,17 @@ function botReady(matchId) {
   d.botTimer = setTimeout(() => {
     const dd = alive(matchId);
     if (!dd || dd.st.phase !== 'ready') return;
-    for (const s of SIDES) if (isBot(dd.st.captains[s])) dd.st.ready[s] = true;
+    if (voiceWaiting.has(matchId)) return;
+    for (const s of SIDES) if (isBot(dd.st.captains[s]) && !voiceMissing(matchId, dd.st, s).length) dd.st.ready[s] = true;
     if (SIDES.every((s) => dd.st.ready[s])) beginDraft(matchId);
     else save(matchId, dd.st);
   }, botDelay());
 }
 
 function beginDraft(matchId) {
-  const { st } = live.get(matchId);
+  const d = live.get(matchId);
+  clearTimeout(d.voiceTimer);
+  const { st } = d;
   st.phase = 'draft';
   st.step = 0;
   st.startedAt = Date.now();
@@ -309,6 +410,11 @@ function action(userId, matchId, a = {}) {
 
   if (a.type === 'ready') {
     if (st.phase !== 'ready') throw userErr('Draft už začal.');
+    if (a.value !== false) {
+      if (voiceWaiting.has(matchId)) throw userErr('Ještě se zakládají voice roomky, zkus to za pár sekund.');
+      const missing = voiceMissing(matchId, st, mySide);
+      if (missing.length) throw userErr(`Nejdřív musí být celý tým ve voice. Chybí: ${missing.map(username).join(', ')}.`);
+    }
     st.ready[mySide] = a.value !== false;
     if (SIDES.every((s) => st.ready[s])) beginDraft(matchId);
     else save(matchId, st);
@@ -362,4 +468,5 @@ function action(userId, matchId, a = {}) {
   throw userErr('Neznámá akce.');
 }
 
-module.exports = { init, start, resume, stop, state, isDone, picksOf, action, STEPS };
+module.exports = {
+  expectVoice, init, start, resume, stop, state, isDone, picksOf, action, setVoice, voiceChannels, voiceUpdate, STEPS };

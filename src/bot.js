@@ -16,7 +16,8 @@ async function start() {
     return;
   }
   D();
-  client = new djs.Client({ intents: [djs.GatewayIntentBits.Guilds] });
+  // GuildVoiceStates: kdo je ve voice roomkách zápasů (není privilegovaný intent, v Developer Portalu se nic nezapíná)
+  client = new djs.Client({ intents: [djs.GatewayIntentBits.Guilds, djs.GatewayIntentBits.GuildVoiceStates] });
   client.once(djs.Events.ClientReady, (c) => {
     ready = true;
     console.log(`[bot] Přihlášen jako ${c.user.tag}`);
@@ -24,6 +25,11 @@ async function start() {
       .finally(() => ensurePanel().catch((e) => console.error('[bot] fronta v Discordu:', e.message)));
     clearStaleAlert().catch(() => {});
     selfTestAlert().catch((e) => console.error('[bot] TEST upozornění selhal:', e.message));
+    syncVoice();
+  });
+  client.on(djs.Events.VoiceStateUpdate, (before, after) => {
+    const tracked = require('./champdraft').voiceChannels();
+    for (const chId of new Set([before.channelId, after.channelId])) if (chId && tracked.has(chId)) reportVoice(chId, tracked.get(chId));
   });
   client.on(djs.Events.InteractionCreate, (i) => onInteraction(i).catch((e) => console.error('[bot] interakce:', e.message)));
   client.on('error', (e) => console.error('[bot]', e.message));
@@ -411,12 +417,24 @@ async function deleteMatchVoice(voiceJson) {
   }
 }
 
+// ───────────── voice roomky zápasů: kdo je připojený (pro povinný voice před draftem championů) ─────────────
+function reportVoice(channelId, { matchId, side }) {
+  const guild = client.guilds.cache.get(config.discord.guildId) || client.channels.cache.get(channelId)?.guild;
+  if (!guild) return;                      // bez serveru v cache nic neměnit (jinak by se všem zrušila přítomnost)
+  const ids = [...guild.voiceStates.cache.values()].filter((s) => s.channelId === channelId).map((s) => s.id);
+  require('./champdraft').voiceUpdate(matchId, side, ids);
+}
+function syncVoice() {
+  if (!ready) return;
+  for (const [chId, x] of require('./champdraft').voiceChannels()) reportVoice(chId, x);
+}
+
 async function stop() {
   if (client) await client.destroy().catch(() => {});
 }
 
 module.exports = {
-  start, stop, dm, announce, notifyReadyCheck, _alert: { missingRoles, alertText }, readyDone, queueChanged, createMatchVoice, deleteMatchVoice,
+  start, stop, dm, announce, voiceReady: () => ready && !!config.discord.guildId, notifyReadyCheck, syncVoice, _alert: { missingRoles, alertText }, readyDone, queueChanged, createMatchVoice, deleteMatchVoice,
   // pro testy bez skutečného Discordu
   _test: { panelPayload, onInteraction, readyMsgs, selfTestAlert, ensureEmojis, ensurePanel, setEmoji(r, e) { EMO[r] = e; }, fake(c) { client = c; ready = true; D(); }, setPanel(p) { panel = p; } },
 };

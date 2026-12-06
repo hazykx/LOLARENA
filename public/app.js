@@ -143,6 +143,11 @@
     return `<img class="champ" src="/cdn/champion/${c.id}.png" width="${size}" height="${size}" alt="${esc(c.name)}" title="${esc(c.name)}" loading="lazy">`;
   }
 
+  // „5 minut“ / „1 minuty“ / „45 s“ (limit na připojení do voice)
+  function voiceLimit() {
+    const sec = S.config.timers.voiceJoin; const min = Math.round(sec / 60);
+    return sec < 60 ? `${sec} s` : `${min} ${min === 1 ? 'minuty' : 'minut'}`;
+  }
   function ring(deadline, total, size, stroke, fs) {
     const r = (size - stroke) / 2;
     const c = 2 * Math.PI * r;
@@ -634,9 +639,14 @@
     // ── hlavička
     let title;
     let sub = '';
+    const vc = st.voice;                                   // povinný voice: { deadline, present, joined, done }
+    const inVoice = (side, id) => !vc || id.startsWith('bot-') || vc.present[side].includes(id);
+    const voiceCount = (side) => players.filter((p) => p.team === side && inVoice(side, p.user_id)).length;
+    const voiceTimer = vc && !vc.allJoined;
     if (st.phase === 'ready') {
       title = 'Příprava na draft championů';
-      sub = mine && !st.ready[mine] ? 'Až budeš připravený, dej Připraven' : 'Draft začne, až oba kapitáni dají Připraven';
+      sub = st.voicePending ? 'Zakládají se voice roomky…' : vc ? (voiceTimer ? 'Všichni do voice svého týmu, jinak se zápas zruší' : 'Kapitán dá Připraven, až je celý tým ve voice')
+        : mine && !st.ready[mine] ? 'Až budeš připravený, dej Připraven' : 'Draft začne, až oba kapitáni dají Připraven';
     } else if (st.phase === 'draft') {
       if (myTurn) title = turn.type === 'ban' ? 'Zabanuj championa' : 'Vyber championa';
       else title = `${sideName(turn.side)} ${turn.type === 'ban' ? 'banuje' : 'vybírá'}`;
@@ -646,7 +656,10 @@
       sub = 'Výsledné role se ukážou, až je potvrdí oba kapitáni';
     } else title = 'Draft championů je hotový';
     const capChip = (side) => {
-      if (st.phase === 'ready') return st.ready[side] ? '<span class="chip-s ok">Připraven</span>' : '<span class="chip-s off">Připravuje se</span>';
+      if (st.phase === 'ready') {
+        if (st.ready[side]) return '<span class="chip-s ok">Připraven</span>';
+        return vc ? `<span class="chip-s off">Ve voice ${voiceCount(side)}/5</span>` : '<span class="chip-s off">Připravuje se</span>';
+      }
       if (st.phase === 'roles') return st.submitted[side] ? '<span class="chip-s ok">Role potvrzeny</span>' : '<span class="chip-s off">Rozděluje role</span>';
       return '';
     };
@@ -657,7 +670,8 @@
       <div class="cd-chip">${capChip(side)}</div></div>`;
     const timed = st.phase === 'draft' || st.phase === 'roles';
     $('#cd-head').innerHTML = `${capBox('BLUE')}
-      <div class="cd-mid">${timed ? ring(st.deadline, st.duration, 68, 5, 21) : st.phase === 'done' ? `<div class="done-mark sm">${IC.check}</div>` : ''}
+      <div class="cd-mid">${timed ? ring(st.deadline, st.duration, 68, 5, 21) : st.phase === 'done' ? `<div class="done-mark sm">${IC.check}</div>`
+        : st.phase === 'ready' && voiceTimer ? ring(vc.deadline, S.config.timers.voiceJoin * 1000, 68, 5, 18) : ''}
         <p class="cd-title${turn ? ` ${turn.side.toLowerCase()}` : ''}${myTurn || (st.phase === 'roles' && mine && !st.submitted[mine]) || (st.phase === 'ready' && mine && !st.ready[mine]) ? ' you' : ''}">${esc(title)}</p>
         <p class="cd-sub">${esc(sub)}</p></div>
       ${capBox('RED')}`;
@@ -682,7 +696,9 @@
       if (st.phase === 'ready') {
         html = roles.map((r) => {
           const p = pl(side, r);
-          return `<div class="cs"><span class="cs-ic">${roleIcon(r)}</span><span class="cs-tx"><span class="cs-pl">${ROLE_LABEL[r]}</span>
+          const on = p && inVoice(side, p.user_id);
+          const vst = vc && p ? `<span class="vst${on ? ' on' : ''}">${on ? 've voice' : 'není ve voice'}</span>` : '';
+          return `<div class="cs${vc && p && !on ? ' away' : ''}"><span class="cs-ic">${roleIcon(r)}</span><span class="cs-tx"><span class="cs-pl">${ROLE_LABEL[r]}${vst}</span>
             <span class="cs-ch"><span class="nm">${esc(p?.username || '')}</span>${p?.is_captain ? crown : ''}</span></span></div>`;
         }).join('');
       } else {
@@ -730,14 +746,22 @@
     } else if (st.phase === 'ready') {
       center.dataset.mode = 'ready';
       const me = mine && st.ready[mine];
+      const myTeam = mine || players.find((p) => S.me && p.user_id === S.me.id)?.team;
+      const link = myTeam && S.cdVoiceLinks?.[myTeam]?.invite;
+      const teamFull = !mine || !vc || voiceCount(mine) >= 5;
+      const voiceBtn = vc && link && !inVoice(myTeam, S.me.id) ? `<a class="btn lg" href="${esc(link)}" target="_blank" rel="noopener">${IC.voice}Připojit se do voice</a>` : '';
       center.innerHTML = `<div class="cd-panel">
+        ${vc ? `<p class="cd-lead">${voiceTimer ? `Než začne draft, musí být oba týmy ve svých voice roomkách. Pokud se někdo do ${voiceLimit()} nepřipojí, zápas se zruší a ostatní se vrátí do fronty.`
+          : 'Všichni se připojili. Připraven jde dát, jen když je celý tým ve voice.'}</p>` : ''}
         <p class="cd-lead">${mine ? 'Draftuješ za celý tým: 10 banů a 10 picků střídavě se soupeřem, na každý krok máš '
           : 'Bany a picky za celý tým dělá kapitán, na každý krok má '}${S.config.timers.champPick} s.
           Po posledním picku kapitáni rozdělí championy do rolí.</p>
+        ${voiceBtn}
         ${mine ? (me
           ? `<button class="btn lg ghost" data-ready="0">Ještě nejsem připraven</button><p class="hint">Čeká se na kapitána soupeře.</p>`
-          : '<button class="btn lg" data-ready="1">Připraven</button>')
-          : '<p class="hint">Draft začne, až oba kapitáni dají Připraven.</p>'}</div>`;
+          : `<button class="btn lg" data-ready="1" ${teamFull && !st.voicePending ? '' : 'disabled'}>Připraven</button>
+             ${teamFull ? '' : `<p class="hint">Připraven půjde dát, až bude celý tvůj tým ve voice (${voiceCount(mine)}/5).</p>`}`)
+          : `<p class="hint">${vc && myTeam ? (inVoice(myTeam, S.me.id) ? 'Jsi ve voice. ' : 'Připoj se do voice svého týmu. ') : ''}Draft začne, až oba kapitáni dají Připraven.</p>`}</div>`;
     } else if (st.phase === 'roles') {
       center.dataset.mode = 'roles';
       if (mine) {
@@ -911,7 +935,8 @@
       const lp = m.leftBy && players.find((p) => p.user_id === m.leftBy.id);
       const why = m.leftBy
         ? `${esc(m.leftBy.username)} zápas opustil${lp?.elo_after != null ? ` a přišel o ${lp.elo_before - lp.elo_after} elo` : ''}. Ostatním se elo nezměnilo.`
-        : m.cancelReason ? `Zrušen hlasováním hráčů: „${esc(m.cancelReason)}“. Elo se nezměnilo.` : 'Elo se nezměnilo.';
+        : m.cancelAuto ? `Zrušen automaticky: ${esc(m.cancelReason)} Elo se nezměnilo. Kdo se připojil, vrátil se do fronty.`
+          : m.cancelReason ? `Zrušen hlasováním hráčů: „${esc(m.cancelReason)}“. Elo se nezměnilo.` : 'Elo se nezměnilo.';
       status = `<div class="card status-card"><div><h2>Zápas byl zrušen</h2><p>${why}</p></div></div>`;
     }
 
@@ -980,6 +1005,7 @@
         ${adminCard}
       </div>`;
 
+    S.cdVoiceLinks = m.voice;
     if (cdLive) mountChampDraft(cd, players, keepScroll);
     else if (S.cd?.matchId === Number(id)) S.cd = null;
 
@@ -1616,8 +1642,8 @@
       const total = Number(el.dataset.total);
       const left = Math.max(0, Number(el.dataset.deadline) - now());
       const c = Number(el.dataset.c);
-      el.querySelector('.bar').style.strokeDashoffset = String(c * (1 - left / total));
-      el.querySelector('.num').textContent = String(Math.ceil(left / 1000));
+      el.querySelector('.bar').style.strokeDashoffset = String(c * (1 - Math.min(1, left / total)));
+      el.querySelector('.num').textContent = total > 99000 ? fmtDur(left + 999) : String(Math.ceil(left / 1000));
       el.classList.toggle('urgent', left < 10000);
     });
     document.querySelectorAll('[data-since]').forEach((el) => { el.textContent = fmtDur(now() - Number(el.dataset.since)); });

@@ -820,6 +820,12 @@ button.opgg { border: 0; background: none; cursor: pointer; font-family: inherit
 .cd-chip:empty { display: none; }
 .cd-cap.red .cd-chip { justify-content: flex-end; }
 .cs-n { font: 700 20px var(--display); color: var(--faint); }
+.vst { margin-left: auto; padding-left: 10px; font-size: 12px; color: var(--faint); white-space: nowrap; }
+.vst::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--faint); vertical-align: 1px; }
+.vst.on { color: var(--ok); }
+.vst.on::before { background: var(--ok); }
+.cd-team.red .vst { margin-left: 0; margin-right: auto; padding: 0 10px 0 0; }
+.cs.away { opacity: .6; }
 .cs-ch .crown { margin-left: 5px; vertical-align: -1px; }
 .cs-ch .crown .ic { width: 15px; height: 15px; }
 .cd-roster { display: grid; gap: 6px; margin-top: 8px; padding: 12px 14px; border-radius: 14px; border: 1px dashed var(--line); font-size: 13px; color: var(--muted); }

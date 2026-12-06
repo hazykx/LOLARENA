@@ -191,6 +191,23 @@ function cancelMatch(matchId) {
   game.emitMatchUpdate(matchId);
 }
 
+// Automatické zrušení (např. hráči se nepřipojili do voice): elo beze změny, kdo za nic nemůže, jde zpátky do fronty
+// s předností (čas ve frontě = vznik zápasu)
+function autoCancel(matchId, reason, backIds = [], missingIds = []) {
+  const m = getMatch(matchId);
+  if (!m || m.status !== 'in_progress') return false;
+  db.prepare(`UPDATE matches SET status = 'cancelled', finished_at = ?, cancel_request = ? WHERE id = ?`)
+    .run(Date.now(), JSON.stringify({ by: null, reason, auto: true, at: Date.now() }), matchId);
+  bot.deleteMatchVoice(m.voice_json);
+  const roles = new Map(getPlayers(matchId).map((p) => [p.user_id, p.role]));
+  game.requeue(backIds.map((id) => ({ userId: id, role: roles.get(id), joinedAt: m.created_at })));
+  for (const id of backIds) bot.dm(id, `❌ Zápas #${matchId} byl zrušen: ${reason} Vracíš se do fronty, jsi v pořadí mezi prvními.`);
+  for (const id of missingIds) bot.dm(id, `❌ Zápas #${matchId} byl zrušen, protože ses včas nepřipojil do voice roomky týmu.`);
+  bot.announce(`❌ Zápas **#${matchId}** zrušen – ${reason}`);
+  game.emitMatchUpdate(matchId);
+  return true;
+}
+
 // ───────────── admin: opravy zápasů (i dohraných) ─────────────
 const LIVE = ['in_progress', 'awaiting_confirm', 'disputed'];
 function adminMatch(matchId) {
@@ -327,6 +344,7 @@ function leaveMatch(matchId, userId) {
 }
 
 module.exports = {
+  autoCancel,
   uploadResult, confirmResult, disputeResult, cancelMatch, voteCancel, cancelVoteState, leaveMatch, leavePenalty, leaveInfo,
   adminSetWinner, adminReplaceRofl, adminDeleteMatch, recomputeElo,
 };
