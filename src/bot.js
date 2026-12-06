@@ -21,6 +21,7 @@ async function start() {
     ready = true;
     console.log(`[bot] Přihlášen jako ${c.user.tag}`);
     ensurePanel().catch((e) => console.error('[bot] fronta v Discordu:', e.message));
+    clearStaleAlert().catch(() => {});
   });
   client.on(djs.Events.InteractionCreate, (i) => onInteraction(i).catch((e) => console.error('[bot] interakce:', e.message)));
   client.on('error', (e) => console.error('[bot]', e.message));
@@ -103,19 +104,96 @@ async function ensurePanel() {
   console.log(`[bot] Fronta přes Discord: #${ch.name}`);
 }
 
-// Změna fronty → upravit zprávu (nejvýš jednou za 1,5 s kvůli limitům Discordu)
+// Změna fronty → upravit zprávu a upozornění (nejvýš jednou za 1,5 s kvůli limitům Discordu)
 let panelTimer = null;
 function queueChanged() {
-  if (!ready || !panel || panelTimer) return;
+  if (!ready || panelTimer) return;
   panelTimer = setTimeout(async () => {
     panelTimer = null;
-    try {
-      await panel.edit(panelPayload());
-    } catch (e) {
-      if (e.code === 10008) { panel = null; ensurePanel().catch(() => {}); } // zpráva smazaná → nová
-      else console.error('[bot] fronta v Discordu:', e.message);
+    if (panel) {
+      try {
+        await panel.edit(panelPayload());
+      } catch (e) {
+        if (e.code === 10008) { panel = null; ensurePanel().catch(() => {}); } // zpráva smazaná → nová
+        else console.error('[bot] fronta v Discordu:', e.message);
+      }
     }
+    updateAlert().catch((e) => console.error('[bot] upozornění fronty:', e.message));
   }, 1500);
+}
+
+// ───────────── upozornění „Připoj se do queue, chybí 1 adc, 1 jng a 1 top“ ─────────────
+// Pošle se, když je ve frontě aspoň QUEUE_ALERT_AT (7) hráčů a hra ještě není plná. Při další změně se zpráva
+// jen upraví (bez nového pingu), když se fronta naplní nebo vyprázdní, zpráva zmizí. Ping role nejdřív po cooldownu.
+const SHORT = { TOP: 'top', JUNGLE: 'jng', MID: 'mid', ADC: 'adc', SUPPORT: 'supp' };
+const joinCz = (a) => (a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} a ${a[a.length - 1]}`);
+
+function missingRoles(snap) {
+  return config.roles.map((r) => ({ role: r, n: 2 - snap.entries.filter((e) => e.slot === r).length })).filter((x) => x.n > 0);
+}
+function alertText(missing) {
+  return `Připoj se do queue, chybí ${joinCz(missing.map((x) => `${x.n} ${SHORT[x.role]}`))}`;
+}
+
+let alertMsg = null;
+let lastPingAt = 0;
+
+async function alertChannel() {
+  if (config.discord.queueAlertChannelId) return client.channels.fetch(config.discord.queueAlertChannelId).catch(() => null);
+  return panel?.channel || queueChannel();
+}
+
+function alertPayload(missing, filled) {
+  const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = D();
+  const row = new ActionRowBuilder().addComponents(
+    ...missing.map((x) => new ButtonBuilder().setCustomId(`q:join:${x.role}`).setLabel(`Hrát ${LABEL[x.role]}`).setStyle(ButtonStyle.Success)),
+    new ButtonBuilder().setLabel('Otevřít web').setStyle(ButtonStyle.Link).setURL(config.baseUrl),
+  );
+  return { content: `🔔 **${alertText(missing)}** (${filled}/10)`, components: [row] };
+}
+
+async function removeAlert() {
+  const m = alertMsg;
+  alertMsg = null;
+  db.setSetting('queue_alert', 'null');
+  if (m) await m.delete().catch(() => {});
+}
+
+async function updateAlert() {
+  const at = config.discord.queueAlertAt;
+  const snap = game().queueSnapshot();
+  const filled = snap.entries.filter((e) => e.slot).length;
+  if (!at || filled < at || filled >= 10) { if (alertMsg) await removeAlert(); return; }
+  const missing = missingRoles(snap);
+  const payload = alertPayload(missing, filled);
+  if (alertMsg) {
+    if (alertMsg.content !== payload.content) {
+      alertMsg = await alertMsg.edit({ ...payload, allowedMentions: { parse: [] } }).catch(() => null);
+    }
+    if (alertMsg) return;
+  }
+  const ch = await alertChannel();
+  if (!ch?.isTextBased()) return;
+  const role = config.discord.queuePingRoleId;                     // ID role, nebo "here"
+  const ping = role && Date.now() - lastPingAt >= config.discord.queueAlertCooldown * 60000;
+  if (ping) lastPingAt = Date.now();
+  const here = role === 'here';
+  alertMsg = await ch.send({
+    ...payload,
+    content: ping ? `${here ? '@here' : `<@&${role}>`} ${payload.content}` : payload.content,
+    allowedMentions: !ping ? { parse: [] } : here ? { parse: ['everyone'] } : { roles: [role] },
+  });
+  db.setSetting('queue_alert', JSON.stringify({ channelId: ch.id, messageId: alertMsg.id }));
+}
+
+// Po restartu je fronta prázdná – staré upozornění smazat
+async function clearStaleAlert() {
+  const saved = JSON.parse(db.getSetting('queue_alert') || 'null');
+  if (!saved) return;
+  db.setSetting('queue_alert', 'null');
+  const ch = await client.channels.fetch(saved.channelId).catch(() => null);
+  const m = ch ? await ch.messages.fetch(saved.messageId).catch(() => null) : null;
+  if (m) await m.delete().catch(() => {});
 }
 
 const eph = () => ({ flags: D().MessageFlags.Ephemeral });
@@ -251,7 +329,7 @@ async function stop() {
 }
 
 module.exports = {
-  start, stop, dm, announce, notifyReadyCheck, readyDone, queueChanged, createMatchVoice, deleteMatchVoice,
+  start, stop, dm, announce, notifyReadyCheck, _alert: { missingRoles, alertText }, readyDone, queueChanged, createMatchVoice, deleteMatchVoice,
   // pro testy bez skutečného Discordu
   _test: { panelPayload, onInteraction, readyMsgs, fake(c) { client = c; ready = true; D(); }, setPanel(p) { panel = p; } },
 };

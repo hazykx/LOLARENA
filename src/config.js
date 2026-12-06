@@ -24,6 +24,11 @@ module.exports = {
     voiceCategoryId: process.env.DISCORD_VOICE_CATEGORY_ID || '',
     announceChannelId: process.env.DISCORD_ANNOUNCE_CHANNEL_ID || '',
     queueChannelId: process.env.DISCORD_QUEUE_CHANNEL_ID || '',   // jinak textová roomka "queue"
+    // upozornění „Připoj se do queue, chybí …“, když je ve frontě aspoň QUEUE_ALERT_AT hráčů (0 = vypnuto)
+    queueAlertAt: process.env.QUEUE_ALERT_AT != null ? Number(process.env.QUEUE_ALERT_AT) : 7,
+    queueAlertChannelId: process.env.DISCORD_QUEUE_ALERT_CHANNEL_ID || '',   // jinak roomka s frontou
+    queuePingRoleId: process.env.DISCORD_QUEUE_PING_ROLE_ID || '',           // ID role, která se pingne, nebo "here"
+    queueAlertCooldown: Number(process.env.QUEUE_ALERT_COOLDOWN_MINUTES) || 10,  // nový ping nejdřív po N minutách
     privateVoice: process.env.PRIVATE_VOICE !== 'false',
     sendDMs: process.env.SEND_DMS !== 'false',
   },

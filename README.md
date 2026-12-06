@@ -10,6 +10,9 @@ Node.js aplikace (Express + Socket.IO + SQLite + discord.js). Web i bot běží 
   *View Channel*, *Send Messages*, *Embed Links* a *Read Message History*.
 - **ACCEPT** – po nalezení 10 hráčů má každý 60 s na přijetí. Kdo odmítne / nestihne, vypadne z fronty a jeho místo hned dostane další v pořadí
   na stejné roli s novými 60 s; ostatním přijetí zůstává. Když náhrada není, všichni se vrací na své původní místo.
+- **Upozornění ve frontě** – od 7 hráčů (`QUEUE_ALERT_AT`) pošle bot do roomky queue „Připoj se do queue, chybí 1 adc, 1 jng a 1 top“
+  s tlačítky chybějících rolí. Zpráva se při změně fronty jen upraví a zmizí, když se hra najde nebo fronta klesne. Ping role
+  `DISCORD_QUEUE_PING_ROLE_ID` (nebo `here`) nejvýš jednou za `QUEUE_ALERT_COOLDOWN_MINUTES` (10).
 - **Draft** – náhodně se vybere role kapitánů (oba kapitáni jsou z ní), los určí, kdo začíná.
   - Kapitán 1 volí **A) první výběr hráče** (→ kapitán 2 volí stranu) nebo **B) stranu** (→ kapitán 2 vybírá prvního hráče).
   - 4 kola na přeskáčku: kapitán vybere hráče z role, druhý hráč téže role automaticky připadne soupeři.
