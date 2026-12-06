@@ -22,6 +22,7 @@ async function start() {
     console.log(`[bot] Přihlášen jako ${c.user.tag}`);
     ensurePanel().catch((e) => console.error('[bot] fronta v Discordu:', e.message));
     clearStaleAlert().catch(() => {});
+    selfTestAlert().catch((e) => console.error('[bot] TEST upozornění selhal:', e.message));
   });
   client.on(djs.Events.InteractionCreate, (i) => onInteraction(i).catch((e) => console.error('[bot] interakce:', e.message)));
   client.on('error', (e) => console.error('[bot]', e.message));
@@ -186,6 +187,36 @@ async function updateAlert() {
   db.setSetting('queue_alert', JSON.stringify({ channelId: ch.id, messageId: alertMsg.id }));
 }
 
+// Test upozornění: QUEUE_ALERT_TEST=<cokoli nového> → po startu jednou pošle ukázkové upozornění do roomky queue
+// (s pingem), do logu zapíše práva bota a po 2 minutách zprávu smaže. Stejná hodnota se podruhé nespustí.
+async function selfTestAlert() {
+  const key = process.env.QUEUE_ALERT_TEST;
+  if (!key || db.getSetting('queue_alert_test') === key) return;
+  db.setSetting('queue_alert_test', key);
+  const ch = await alertChannel();
+  if (!ch?.isTextBased()) { console.log('[bot] TEST upozornění: roomka queue nenalezena'); return; }
+  const P = djs.PermissionFlagsBits;
+  const me = ch.guild.members.me || await ch.guild.members.fetchMe();
+  const perms = ch.permissionsFor(me);
+  const role = config.discord.queuePingRoleId;
+  const here = role === 'here';
+  let roleInfo = 'bez pingu';
+  if (here) roleInfo = `@here, bot smí zmínit @here: ${perms.has(P.MentionEveryone)}`;
+  else if (role) {
+    const r = await ch.guild.roles.fetch(role).catch(() => null);
+    roleInfo = r ? `role @${r.name}, zmínitelná všemi: ${r.mentionable}, bot smí zmínit všechny role: ${perms.has(P.MentionEveryone)}` : `role ${role} NENALEZENA`;
+  }
+  console.log(`[bot] TEST upozornění: #${ch.name}, bot vidí: ${perms.has(P.ViewChannel)}, píše: ${perms.has(P.SendMessages)}, ${roleInfo}`);
+  const payload = alertPayload([{ role: 'TOP', n: 1 }, { role: 'JUNGLE', n: 1 }, { role: 'ADC', n: 1 }], 7);
+  const m = await ch.send({
+    ...payload,
+    content: `${role ? (here ? '@here ' : `<@&${role}> `) : ''}${payload.content}\n-# 🧪 Test upozornění, fronta ve skutečnosti neběží. Zpráva za 2 minuty zmizí.`,
+    allowedMentions: !role ? { parse: [] } : here ? { parse: ['everyone'] } : { roles: [role] },
+  });
+  console.log(`[bot] TEST upozornění odesláno, zmíněné role: ${[...m.mentions.roles.keys()].join(', ') || 'žádné'}, @here: ${m.mentions.everyone}`);
+  setTimeout(() => m.delete().then(() => console.log('[bot] TEST upozornění smazáno')).catch(() => {}), 120000);
+}
+
 // Po restartu je fronta prázdná – staré upozornění smazat
 async function clearStaleAlert() {
   const saved = JSON.parse(db.getSetting('queue_alert') || 'null');
@@ -331,5 +362,5 @@ async function stop() {
 module.exports = {
   start, stop, dm, announce, notifyReadyCheck, _alert: { missingRoles, alertText }, readyDone, queueChanged, createMatchVoice, deleteMatchVoice,
   // pro testy bez skutečného Discordu
-  _test: { panelPayload, onInteraction, readyMsgs, fake(c) { client = c; ready = true; D(); }, setPanel(p) { panel = p; } },
+  _test: { panelPayload, onInteraction, readyMsgs, selfTestAlert, fake(c) { client = c; ready = true; D(); }, setPanel(p) { panel = p; } },
 };
