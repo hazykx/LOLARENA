@@ -9,6 +9,7 @@ const { Server } = require('socket.io');
 const config = require('./config');
 const db = require('./db');
 const bot = require('./bot');
+const perf = require('./perf');
 const champdraft = require('./champdraft');
 const game = require('./game');
 const results = require('./results');
@@ -188,7 +189,7 @@ for (const p of Object.keys(streams.PLATFORMS)) {
 // ─────────────── API ───────────────
 app.get('/api/config', (req, res) => res.json({
   roles: config.roles, regions: config.regions, mainRegion: config.mainRegion,
-  devLogin: config.devLogin, timers: config.timers, riotApi: !!config.riotApiKey,
+  devLogin: config.devLogin, timers: config.timers, riotApi: !!config.riotApiKey, perfCap: config.elo.perfCap,
   streams: streams.available(),
 }));
 
@@ -329,6 +330,19 @@ app.get('/api/matches', wrap(() => ({
   recent: db.prepare(`SELECT * FROM matches WHERE status IN ('finished','cancelled') ORDER BY id DESC LIMIT 30`).all().map(matchSummary),
 })));
 
+// Hodnocení výkonu 0–10 a bonus ela: u dohraného zápasu uložené, u nahraného (nepotvrzeného) replaye spočítané
+function matchPerfFor(m, players, pending) {
+  if (m.status === 'finished') {
+    if (!players.some((p) => p.perf != null)) return null;
+    return Object.fromEntries(players.map((p) => [p.user_id, { score: p.perf, bonus: p.perf_bonus }]));
+  }
+  if (!pending?.stats) return null;
+  const pf = perf.matchPerf(players.map((p) => ({ ...pending.stats[p.user_id], user_id: p.user_id, team: p.team, role: p.role })));
+  if (!pf) return null;
+  const projected = (m.elo_rules || 1) >= 2 && config.elo.perfCap > 0;
+  return Object.fromEntries([...pf].map(([id, x]) => [id, { score: x.score, bonus: projected ? x.bonus : null }]));
+}
+
 // Hráči, kteří podle replaye hráli jiného championa, než jim kapitán vybral v draftu
 function champMismatch(m, players, pending) {
   const picks = champdraft.picksOf(m.id);
@@ -380,6 +394,8 @@ app.get('/api/matches/:id', wrap(async (req) => {
       leaveInfo: me && m.status === 'in_progress' ? results.leaveInfo(m.id, uid) : null,
       champDraft: champdraft.state(m.id, m, uid),
       champMismatch: champMismatch(m, players, pending),
+      eloRules: m.elo_rules || 1,
+      perf: matchPerfFor(m, players, pending),
     },
     players,
     viewer: {

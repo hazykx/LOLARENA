@@ -438,8 +438,8 @@ function finishDraft(d) {
   const teamOfSide = (side) => (d.side.A === side ? 'A' : 'B');
 
   const create = db.transaction(() => {
-    const info = db.prepare(`INSERT INTO matches (status, captain_role, blue_captain, red_captain, draft_json, created_at)
-      VALUES ('in_progress', ?, ?, ?, ?, ?)`).run(
+    const info = db.prepare(`INSERT INTO matches (status, captain_role, blue_captain, red_captain, draft_json, created_at, elo_rules)
+      VALUES ('in_progress', ?, ?, ?, ?, ?, ${Number(config.elo.rules)})`).run(
       d.captainRole, d.captains[teamOfSide('BLUE')], d.captains[teamOfSide('RED')],
       JSON.stringify({ log: d.log, firstChoice: d.firstChoice, firstPickerSide: d.side[d.firstPicker] }), Date.now(),
     );

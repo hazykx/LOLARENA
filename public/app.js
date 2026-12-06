@@ -819,6 +819,22 @@
       const all = players.map((p) => ({ p, s: statsOf(p) || {} }));
       const maxDmg = Math.max(1, ...all.map((x) => x.s.damage || 0));
       const winner = done ? m.winner : pending?.winner;
+      // hodnocení výkonu 0–10 (proti hráči na stejné roli u soupeře) a MVP zápasu
+      const pf = m.perf;
+      const mvp = pf ? Object.entries(pf).sort((a, b) => b[1].score - a[1].score)[0][0] : null;
+      const perfCell = (p) => {
+        const x = pf?.[p.user_id];
+        if (!x || x.score == null) return '<td class="num">–</td>';
+        const cls = x.score >= 6.5 ? 'ok' : x.score <= 3.5 ? 'bad' : '';
+        return `<td class="num perf ${cls}">${fmtNum(x.score, 1)}</td>`;
+      };
+      const eloCell = (p) => {
+        const d = p.elo_after - p.elo_before;
+        const b = pf?.[p.user_id]?.bonus;
+        if (b == null) return `<td class="num elo">${delta(d)}</td>`;
+        return `<td class="num elo" title="Za výsledek ${d - b > 0 ? '+' : ''}${d - b}, za výkon ${b > 0 ? '+' : ''}${b}">${delta(d)}
+          ${b ? `<small class="pb ${b > 0 ? 'ok' : 'bad'}">${b > 0 ? '+' : ''}${b} výkon</small>` : ''}</td>`;
+      };
       const team = (side) => {
         const list = S.config.roles.map((r) => all.find((x) => x.p.team === side && x.p.role === r)).filter(Boolean);
         const sum = (k) => list.reduce((a, x) => a + (x.s[k] || 0), 0);
@@ -826,22 +842,22 @@
         const res = winner === side ? '<span class="chip-s ok">Výhra</span>' : '<span class="chip-s off">Prohra</span>';
         const rowsHtml = list.map(({ p, s }) => {
           const u = { id: p.user_id, username: p.username, avatar: p.avatar };
-          const elo = done && p.elo_after != null ? `<td class="num elo">${delta(p.elo_after - p.elo_before)}</td>` : '';
+          const elo = done && p.elo_after != null ? eloCell(p) : '';
           return `<tr class="${S.me && p.user_id === S.me.id ? 'me' : ''}">
             <td class="pl"><a class="who" href="${profileHref(p.user_id)}">${s.champion ? champIcon(s.champion, 36) : avatar(u, 36)}
-              <div style="min-width:0"><div class="nm">${esc(p.username)}${p.is_captain ? ` <span class="crown" title="Kapitán">${IC.crown}</span>` : ''}</div>
+              <div style="min-width:0"><div class="nm">${esc(p.username)}${p.is_captain ? ` <span class="crown" title="Kapitán">${IC.crown}</span>` : ''}${p.user_id === mvp ? ' <span class="chip-s mvp" title="Nejlepší hodnocení výkonu v zápase">MVP</span>' : ''}</div>
               <div class="meta">${roleIcon(p.role, 'xs')}${esc(champName(s.champion))}</div></div></a></td>
             <td class="num kda">${s.kills} <span class="faint">/</span> <span class="bad">${s.deaths}</span> <span class="faint">/</span> ${s.assists}</td>
             <td class="num"><div class="dmg"><span>${(s.damage || 0).toLocaleString('cs-CZ')}</span><span class="dbar"><i style="width:${Math.round(((s.damage || 0) / maxDmg) * 100)}%"></i></span></div></td>
             <td class="num" title="${s.cs} CS">${fmtNum(s.cs / min)}</td>
             <td class="num" title="Vision score ${s.vision}">${fmtNum(s.vision / min, 2)}</td>
-            <td class="num">${fmtPct(tk ? (s.kills + s.assists) / tk : null)}</td>${elo}</tr>`;
+            <td class="num">${fmtPct(tk ? (s.kills + s.assists) / tk : null)}</td>${pf ? perfCell(p) : ''}${elo}</tr>`;
         }).join('');
         return `<table class="sb ${side.toLowerCase()}">
-          <colgroup><col><col class="c-kda"><col class="c-dmg"><col class="c-n"><col class="c-n"><col class="c-n">${done ? '<col class="c-elo">' : ''}</colgroup>
+          <colgroup><col><col class="c-kda"><col class="c-dmg"><col class="c-n"><col class="c-n"><col class="c-n">${pf ? '<col class="c-perf">' : ''}${done ? '<col class="c-elo">' : ''}</colgroup>
           <thead><tr><th class="pl"><div class="th-team"><span class="side">${sideName(side)}</span>${res}${v.myTeam === side ? '<span class="chip-s">Tvůj tým</span>' : ''}${opggLink(side)}
             <span class="faint tot" title="Kills / deaths / assists týmu">${tk} / ${sum('deaths')} / ${sum('assists')}</span></div></th>
-            <th class="num">K / D / A</th><th class="num">Damage</th><th class="num">CS/min</th><th class="num">Vision/min</th><th class="num">KP</th>${done ? '<th class="num">Elo</th>' : ''}</tr></thead>
+            <th class="num">K / D / A</th><th class="num">Damage</th><th class="num">CS/min</th><th class="num">Vision/min</th><th class="num">KP</th>${pf ? '<th class="num" title="Hodnocení výkonu 0–10 proti hráči na stejné roli u soupeře (5 = stejně dobrý)">Výkon</th>' : ''}${done ? '<th class="num">Elo</th>' : ''}</tr></thead>
           <tbody>${rowsHtml}</tbody></table>`;
       };
       return `<div class="card sb-card">${team('BLUE')}${team('RED')}${bansStrip()}</div>`;

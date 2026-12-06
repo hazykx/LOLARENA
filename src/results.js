@@ -6,6 +6,7 @@ const bot = require('./bot');
 const game = require('./game');
 const { parseRofl } = require('./rofl');
 const bans = require('./bans');
+const perf = require('./perf');
 
 const httpErr = (status, message) => Object.assign(new Error(message), { status });
 const norm = (s) => String(s || '').toLowerCase().replace(/\s+/g, '');
@@ -102,15 +103,18 @@ function writeResult(m, winner, stats, duration) {
 // Elo a výhry/prohry všech hráčů znovu podle historie dohraných zápasů (v pořadí dohrání).
 // Stejný výsledek jako postupné připisování, jen počítá i se zpětnými opravami a smazanými zápasy.
 // Opuštěný zápas (zrušený, left_by): hráč, který odešel, přijde o elo jako za prohru, ostatním se nic nemění.
+// U zápasů s elo_rules ≥ 2 se k výsledku přičte bonus za výkon (perf.js): přerozdělení v týmu, vítěz vždy aspoň +1,
+// poražený vždy aspoň −1. Starší zápasy a zápasy bez replaye se počítají jen podle výsledku.
 function recomputeElo() {
   db.transaction(() => {
     const elo = new Map();
     const rec = new Map();       // user → [wins, losses]
-    const plStmt = db.prepare('SELECT user_id, team FROM match_players WHERE match_id = ?');
-    const upP = db.prepare('UPDATE match_players SET win=?, elo_before=?, elo_after=? WHERE match_id=? AND user_id=?');
-    db.prepare(`UPDATE match_players SET win = NULL, elo_before = NULL, elo_after = NULL
+    const plStmt = db.prepare(`SELECT user_id, team, role, kills, deaths, assists, cs, damage, vision
+      FROM match_players WHERE match_id = ?`);
+    const upP = db.prepare('UPDATE match_players SET win=?, elo_before=?, elo_after=?, perf=?, perf_bonus=? WHERE match_id=? AND user_id=?');
+    db.prepare(`UPDATE match_players SET win = NULL, elo_before = NULL, elo_after = NULL, perf = NULL, perf_bonus = NULL
       WHERE match_id IN (SELECT id FROM matches WHERE status != 'finished')`).run();
-    const history = db.prepare(`SELECT id, status, winner, left_by FROM matches
+    const history = db.prepare(`SELECT id, status, winner, left_by, elo_rules FROM matches
       WHERE status = 'finished' OR (status = 'cancelled' AND left_by IS NOT NULL) ORDER BY finished_at, id`).all();
     for (const m of history) {
       const players = plStmt.all(m.id).map((p) => ({ ...p, elo: elo.get(p.user_id) ?? config.elo.start }));
@@ -119,16 +123,20 @@ function recomputeElo() {
         if (!leaver) continue;
         const d = eloDelta(players.filter((p) => p.team !== leaver.team), players.filter((p) => p.team === leaver.team));
         const after = Math.max(0, leaver.elo - d);
-        upP.run(null, leaver.elo, after, m.id, leaver.user_id);
+        upP.run(null, leaver.elo, after, null, null, m.id, leaver.user_id);
         elo.set(leaver.user_id, after);
         if (!rec.has(leaver.user_id)) rec.set(leaver.user_id, [0, 0]);   // do výher/proher se nepočítá
         continue;
       }
       const delta = eloDelta(players.filter((p) => p.team === m.winner), players.filter((p) => p.team !== m.winner));
+      const pf = perf.matchPerf(players);                         // null = bez statistik z replaye
+      const usePerf = pf && (m.elo_rules || 1) >= 2 && config.elo.perfCap > 0;
       for (const p of players) {
         const win = p.team === m.winner;
-        const after = Math.max(0, p.elo + (win ? delta : -delta));
-        upP.run(win ? 1 : 0, p.elo, after, m.id, p.user_id);
+        const bonus = usePerf ? pf.get(p.user_id).bonus : 0;
+        const change = win ? Math.max(1, delta + bonus) : Math.min(-1, -delta + bonus);
+        const after = Math.max(0, p.elo + change);
+        upP.run(win ? 1 : 0, p.elo, after, pf ? pf.get(p.user_id).score : null, usePerf ? bonus : null, m.id, p.user_id);
         elo.set(p.user_id, after);
         const r = rec.get(p.user_id) || [0, 0];
         r[win ? 0 : 1]++;

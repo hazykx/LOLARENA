@@ -54,7 +54,14 @@ module.exports = {
     disconnectGrace: Number(process.env.DISCONNECT_GRACE_SECONDS) || 60,
   },
 
-  elo: { start: 1000, k: Number(process.env.ELO_K) || 32 },
+  elo: {
+    start: 1000,
+    k: Number(process.env.ELO_K) || 32,
+    // bonus za výkon: (hodnocení − průměr týmu) × váha, nejvýš ±cap; 0 = vypnuto. Platí pro zápasy s elo_rules ≥ 2.
+    perfWeight: process.env.ELO_PERF_WEIGHT != null ? Number(process.env.ELO_PERF_WEIGHT) : 1,
+    perfCap: process.env.ELO_PERF_CAP != null ? Number(process.env.ELO_PERF_CAP) : 4,
+    rules: 2,   // pravidla pro nově vytvořené zápasy (1 = jen výsledek, 2 = výsledek + výkon)
+  },
 
   roles: ['TOP', 'JUNGLE', 'MID', 'ADC', 'SUPPORT'],
   regions: ['EUNE', 'EUW', 'NA', 'KR', 'TR', 'RU', 'BR', 'LAN', 'LAS', 'OCE', 'JP'],

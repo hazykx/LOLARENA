@@ -25,6 +25,10 @@ Node.js aplikace (Express + Socket.IO + SQLite + discord.js). Web i bot běží 
     a když replay ukáže jiného championa, než byl v draftu, zápas to u hráče zobrazí.
 - **Zápas** – vygeneruje se název lobby + heslo, bot vytvoří 2 voice roomky (BLUE/RED), pošle hráčům odkazy do DM a zobrazí je i na webu.
 - **Výsledek** – kapitán vítězného týmu nahraje `.rofl`. Web z něj přečte vítěze a statistiky (champion, KDA, CS, gold, damage, vision), zkontroluje, že hráči a strany sedí s draftem. Kapitán poraženého týmu výsledek **potvrdí** (nebo rozporuje → řeší admin). Pak se zapíšou statistiky, přepočítá elo (Elo, K=32, start 1000) a bot smaže voice roomky.
+- **Bonus za výkon** – každý hráč dostane z replaye hodnocení 0–10 proti hráči na stejné roli u soupeře (váhy podle role: damage, CS,
+  smrti, kill participation, vision). Elo týmu se podle něj přerozdělí: (hodnocení − průměr týmu) × `ELO_PERF_WEIGHT` (1), nejvýš ±`ELO_PERF_CAP` (4),
+  součet týmu se nemění, vítěz vždy aspoň +1 a poražený aspoň −1. Platí pro zápasy vytvořené od zavedení (`elo_rules = 2`), starší a zápasy
+  bez replaye se počítají jen podle výsledku. U zápasu je vidět hodnocení, MVP a rozpis ela.
 - **Profil** – 1–3 LoL účty, hlavní musí být EUNE; rank z Riot API, statistiky, role, championi, historie.
 - **Scouting** – u zápasu panel s 5 hráči týmu: rank, ranked winrate, top 5 soloq championů v sezóně (Match-v5,
   ukládá se postupně na pozadí kvůli limitům klíče) a top 5 inhouse championů na roli, kterou hráč v zápase hraje.
