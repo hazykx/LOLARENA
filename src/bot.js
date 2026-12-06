@@ -89,16 +89,15 @@ async function ensureEmojis() {
 }
 
 // ───────────── panel fronty (Discord Components V2) ─────────────
-// Karta v barvě webu: počet hráčů s ukazatelem, pod tím řádek pro každou roli s hráči a tlačítkem Hrát.
+// Karta v barvě webu: počet hráčů, pod tím řádek pro každou roli s hráči a tlačítkem Hrát.
 const who = (e) => (/^\d+$/.test(e.user.id) ? `<@${e.user.id}>` : esc(e.user.username));
 
 function panelPayload() {
   const { ContainerBuilder, ButtonBuilder, ButtonStyle, SeparatorSpacingSize, MessageFlags } = D();
   const snap = game().queueSnapshot();
   const filled = snap.entries.filter((e) => e.slot).length;
-  const bar = '🟪'.repeat(filled) + '⬛'.repeat(10 - filled);
   const card = new ContainerBuilder().setAccentColor(0xB9A3FA)
-    .addTextDisplayComponents((t) => t.setContent(`## Fronta  ${filled}/10\n${bar}`))
+    .addTextDisplayComponents((t) => t.setContent(`## Fronta  ${filled}/10`))
     .addSeparatorComponents((sep) => sep.setSpacing(SeparatorSpacingSize.Small));
   for (const r of config.roles) {
     const playing = snap.entries.filter((e) => e.slot === r);
