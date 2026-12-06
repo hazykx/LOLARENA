@@ -29,6 +29,8 @@ module.exports = {
     queueAlertChannelId: process.env.DISCORD_QUEUE_ALERT_CHANNEL_ID || '',   // jinak roomka s frontou
     queuePingRoleId: process.env.DISCORD_QUEUE_PING_ROLE_ID || '',           // ID role, která se pingne, nebo "here"
     queueAlertCooldown: Number(process.env.QUEUE_ALERT_COOLDOWN_MINUTES) || 10,  // nový ping nejdřív po N minutách
+    // název roomky s frontou podle počtu hráčů ({n} = hráči); prázdné = nepřejmenovávat. Discord dovolí 2 změny za 10 minut.
+    queueChannelName: process.env.QUEUE_CHANNEL_NAME != null ? process.env.QUEUE_CHANNEL_NAME : 'queue-{n}⁄10',
     privateVoice: process.env.PRIVATE_VOICE !== 'false',
     sendDMs: process.env.SEND_DMS !== 'false',
   },

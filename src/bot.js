@@ -87,6 +87,12 @@ async function queueChannel() {
   const guild = await getGuild();
   if (!guild) return null;
   if (config.discord.queueChannelId) return guild.channels.fetch(config.discord.queueChannelId).catch(() => null);
+  // roomka se přejmenovává (queue-5⁄10), proto nejdřív ta, kde už panel je
+  const saved = JSON.parse(db.getSetting('queue_panel') || 'null');
+  if (saved?.channelId) {
+    const ch = await guild.channels.fetch(saved.channelId).catch(() => null);
+    if (ch) return ch;
+  }
   const text = [...(await guild.channels.fetch()).values()].filter((c) => c?.type === djs.ChannelType.GuildText);
   return text.find((c) => c.name.toLowerCase() === 'queue') || text.find((c) => c.name.toLowerCase().includes('queue')) || null;
 }
@@ -103,6 +109,7 @@ async function ensurePanel() {
     db.setSetting('queue_panel', JSON.stringify({ channelId: ch.id, messageId: panel.id }));
   }
   console.log(`[bot] Fronta přes Discord: #${ch.name}`);
+  scheduleRename();
 }
 
 // Změna fronty → upravit zprávu a upozornění (nejvýš jednou za 1,5 s kvůli limitům Discordu)
@@ -120,7 +127,54 @@ function queueChanged() {
       }
     }
     updateAlert().catch((e) => console.error('[bot] upozornění fronty:', e.message));
+    scheduleRename();
   }, 1500);
+}
+
+// ───────────── název roomky podle fronty: queue-5⁄10 ─────────────
+// Discord dovolí přejmenovat roomku jen 2× za 10 minut, takže změny hlídáme sami: když je volno, přejmenuje se
+// hned, jinak až se limit uvolní – vždy na aktuální stav fronty. Textové roomky neumí velká písmena, mezery ani „/“
+// (proto „⁄“, zlomková čára).
+const RENAME_WINDOW = 10 * 60 * 1000;
+const RENAME_MAX = 2;
+let renames = [];            // časy posledních přejmenování
+let renameTimer = null;
+let renaming = false;
+let lastName = null;         // název, který jsme naposledy nastavili (Discord ho může upravit)
+
+function wantedName() {
+  const tpl = config.discord.queueChannelName;
+  if (!tpl) return null;
+  const filled = game().queueSnapshot().entries.filter((e) => e.slot).length;
+  return tpl.replace('{n}', filled);
+}
+
+function scheduleRename() {
+  if (!ready || !panel?.channel || !config.discord.queueChannelName || renameTimer || renaming) return;
+  if (wantedName() === lastName) return;
+  const now = Date.now();
+  renames = renames.filter((t) => now - t < RENAME_WINDOW);
+  const wait = renames.length < RENAME_MAX ? 3000 : RENAME_WINDOW - (now - renames[0]) + 2000;
+  renameTimer = setTimeout(doRename, wait);
+}
+
+async function doRename() {
+  renameTimer = null;
+  const ch = panel?.channel;
+  const name = wantedName();
+  if (!ch || !name || name === lastName) return;
+  renaming = true;
+  renames.push(Date.now());
+  try {
+    await ch.setName(name);
+    lastName = name;
+    console.log(`[bot] roomka fronty: #${ch.name}`);
+  } catch (e) {
+    console.error('[bot] přejmenování roomky fronty:', e.message);
+    if (e.code === 50013) { renaming = false; return; }    // chybí právo Spravovat kanály – dál nezkoušet do další změny
+  }
+  renaming = false;
+  scheduleRename();                                          // fronta se mezitím mohla změnit
 }
 
 // ───────────── upozornění „Připoj se do queue, chybí 1 adc, 1 jng a 1 top“ ─────────────
@@ -362,5 +416,5 @@ async function stop() {
 module.exports = {
   start, stop, dm, announce, notifyReadyCheck, _alert: { missingRoles, alertText }, readyDone, queueChanged, createMatchVoice, deleteMatchVoice,
   // pro testy bez skutečného Discordu
-  _test: { panelPayload, onInteraction, readyMsgs, selfTestAlert, fake(c) { client = c; ready = true; D(); }, setPanel(p) { panel = p; } },
+  _test: { panelPayload, onInteraction, readyMsgs, selfTestAlert, wantedName, scheduleRename, renameState: () => ({ renames, lastName, timer: !!renameTimer }), fake(c) { client = c; ready = true; D(); }, setPanel(p) { panel = p; } },
 };
